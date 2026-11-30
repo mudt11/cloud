@@ -1,24 +1,41 @@
-import type { ApiErrorDetail, Transfer, TransferInput } from '../api/contracts';
+import type { ApiErrorDetail, PaginatedResponse, ReportSummary, Transfer, TransferInput } from '../api/contracts';
 import {
   accountNumberPattern,
   normalizeTransferAmount,
   normalizeTransferDescription,
 } from '../../features/transfers/transfer-validation';
 import { applyMockTransfer, findMockAccountByNumber, getMockAccount } from './mock-account';
+import { recordMockTransferNotifications } from './mock-notification';
 
 export const mockTransferIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const idempotencyKeyPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const supportedFields = ['fromAccountId', 'toAccountNumber', 'amount', 'description'];
+const listFields = new Set(['page', 'pageSize', 'fromDate', 'toDate', 'status', 'accountId', 'direction']);
+const reportFields = new Set(['fromDate', 'toDate', 'scope', 'accountId']);
+const exportFields = new Set([...reportFields, 'direction']);
+const reportAccountIdPattern = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
+const transferStatuses = new Set(['PENDING', 'SUCCEEDED', 'REJECTED']);
+const directions = new Set(['INCOMING', 'OUTGOING']);
+const dayMs = 86_400_000;
+const vietnamOffsetMs = 7 * 3_600_000;
+const exportMaxRows = 10_000;
+const exportHeader = 'transferId,committedAt,fromAccountNumber,toAccountNumber,direction,amount,currency,description';
 
 interface StoredIntent {
   bodyFingerprint: string;
   transferId: string;
 }
 
-type TransferMockResult =
-  | { transfer: Transfer; replayed: boolean }
-  | { status: number; code: string; message: string; details?: ApiErrorDetail[] };
+type TransferMockError = { status: number; code: string; message: string; details?: ApiErrorDetail[] };
+type TransferMockResult = { transfer: Transfer; replayed: boolean } | TransferMockError;
+type TransferListMockResult = Omit<PaginatedResponse<Transfer>, 'requestId'> | TransferMockError;
+type AccountReportContext = {
+  accountId: string;
+  fromDate: string;
+  toDate: string;
+  dateRange: { startUtc: number; endUtcExclusive: number };
+};
 
 const transfersById = new Map<string, Transfer>();
 const intentsByKey = new Map<string, StoredIntent>();
@@ -42,12 +59,263 @@ function validatedBody(input: unknown) {
   return { fromAccountId, toAccountNumber, amount, description: normalizedDescription } satisfies Required<TransferInput>;
 }
 
+function canReadTransfer(transfer: Transfer, userId: string, ownAccountId: string | undefined, allowAdmin: boolean) {
+  return allowAdmin
+    || transfer.requesterUserId === userId
+    || (transfer.status === 'SUCCEEDED' && ownAccountId === transfer.toAccountId);
+}
+
 export function getMockTransfer(transferId: string, userId: string, allowAdmin: boolean) {
   const transfer = transfersById.get(transferId);
-  if (!transfer) return undefined;
-  if (allowAdmin || transfer.requesterUserId === userId) return transfer;
-  if (transfer.status === 'SUCCEEDED' && getMockAccount(userId)?.id === transfer.toAccountId) return transfer;
-  return undefined;
+  const ownAccountId = getMockAccount(userId)?.id;
+  return transfer && canReadTransfer(transfer, userId, ownAccountId, allowAdmin) ? transfer : undefined;
+}
+
+function invalidQuery(field: string, code: string, message: string): TransferMockError {
+  return {
+    status: 400,
+    code: 'VALIDATION_ERROR',
+    message: 'Bộ lọc giao dịch không hợp lệ.',
+    details: [{ field, code, message }],
+  };
+}
+
+function parseCalendarDate(value: string) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!parts) return null;
+  const utcMs = Date.UTC(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]));
+  return new Date(utcMs).toISOString().slice(0, 10) === value ? utcMs : null;
+}
+
+function parseMockDateRange(fromDate: string, toDate: string) {
+  const fromMs = parseCalendarDate(fromDate);
+  const toMs = parseCalendarDate(toDate);
+  if (fromMs === null) return invalidQuery('query.fromDate', 'INVALID_FORMAT', 'Ngày bắt đầu không hợp lệ.');
+  if (toMs === null) return invalidQuery('query.toDate', 'INVALID_FORMAT', 'Ngày kết thúc không hợp lệ.');
+  if (fromMs > toMs) {
+    return invalidQuery('query.fromDate', 'OUT_OF_RANGE', 'Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.');
+  }
+  if (toMs - fromMs >= 31 * dayMs) {
+    return invalidQuery('query.toDate', 'OUT_OF_RANGE', 'Chọn khoảng thời gian tối đa 31 ngày.');
+  }
+  return { startUtc: fromMs - vietnamOffsetMs, endUtcExclusive: toMs + dayMs - vietnamOffsetMs };
+}
+
+function validateQueryFields(params: URLSearchParams, fields: ReadonlySet<string>) {
+  for (const key of params.keys()) {
+    if (!fields.has(key)) return invalidQuery(key, 'UNKNOWN_FIELD', 'Bộ lọc này không được hỗ trợ.');
+    if (params.getAll(key).length > 1) return invalidQuery(key, 'INVALID_TYPE', 'Chỉ truyền một giá trị.');
+  }
+}
+
+export function listMockTransfers(params: URLSearchParams, userId: string, allowAdmin: boolean): TransferListMockResult {
+  const fieldError = validateQueryFields(params, listFields);
+  if (fieldError) return fieldError;
+
+  const page = Number(params.get('page') ?? 1);
+  const pageSize = Number(params.get('pageSize') ?? 20);
+  if (!Number.isSafeInteger(page)) return invalidQuery('page', 'INVALID_TYPE', 'Trang phải là số nguyên.');
+  if (page < 1) return invalidQuery('page', 'OUT_OF_RANGE', 'Trang phải từ 1 trở lên.');
+  if (!Number.isSafeInteger(pageSize)) {
+    return invalidQuery('pageSize', 'INVALID_TYPE', 'Số mục mỗi trang phải là số nguyên.');
+  }
+  if (pageSize < 1 || pageSize > 100) {
+    return invalidQuery('pageSize', 'OUT_OF_RANGE', 'Số mục mỗi trang phải từ 1 đến 100.');
+  }
+
+  const status = params.get('status');
+  if (status !== null && !transferStatuses.has(status)) {
+    return invalidQuery('status', 'INVALID_VALUE', 'Trạng thái giao dịch không hợp lệ.');
+  }
+
+  const direction = params.get('direction');
+  if (direction !== null && !directions.has(direction)) {
+    return invalidQuery('direction', 'INVALID_VALUE', 'Chiều tiền không hợp lệ.');
+  }
+
+  const accountId = params.get('accountId')?.toLowerCase();
+  if (accountId !== undefined && !mockTransferIdPattern.test(accountId)) {
+    return invalidQuery('accountId', 'INVALID_FORMAT', 'Mã tài khoản phải là UUID hợp lệ.');
+  }
+
+  const fromDate = params.get('fromDate');
+  const toDate = params.get('toDate');
+  if ((fromDate === null) !== (toDate === null)) {
+    return invalidQuery(
+      fromDate === null ? 'query.fromDate' : 'query.toDate',
+      'REQUIRED',
+      'Cần nhập cả ngày bắt đầu và ngày kết thúc.',
+    );
+  }
+
+  const dateRange = fromDate !== null && toDate !== null ? parseMockDateRange(fromDate, toDate) : undefined;
+  if (dateRange && 'code' in dateRange) return dateRange;
+
+  if (direction && !accountId) {
+    return invalidQuery('query.accountId', 'REQUIRED', 'Cần mã tài khoản khi lọc theo chiều tiền.');
+  }
+  const ownAccountId = getMockAccount(userId)?.id;
+  if (accountId && !allowAdmin && accountId !== ownAccountId) {
+    return { status: 404, code: 'ACCOUNT_NOT_FOUND', message: 'Không tìm thấy tài khoản.' };
+  }
+
+  const items = [...transfersById.values()].filter((transfer) => {
+    if (!canReadTransfer(transfer, userId, ownAccountId, allowAdmin)) return false;
+    if (status && transfer.status !== status) return false;
+    if (accountId) {
+      const matchesOutgoing = direction !== 'INCOMING' && transfer.fromAccountId === accountId;
+      const matchesIncoming = direction !== 'OUTGOING' && transfer.toAccountId === accountId;
+      if (!matchesOutgoing && !matchesIncoming) return false;
+    }
+    if (dateRange) {
+      const createdAt = Date.parse(transfer.createdAt);
+      return createdAt >= dateRange.startUtc && createdAt < dateRange.endUtcExclusive;
+    }
+    return true;
+  });
+  items.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+
+  const offset = (page - 1) * pageSize;
+  return {
+    data: { items: items.slice(offset, offset + pageSize) },
+    meta: { page, pageSize, totalItems: items.length, totalPages: Math.ceil(items.length / pageSize) },
+  };
+}
+
+function resolveMockAccountReport(params: URLSearchParams, userId: string): AccountReportContext | TransferMockError {
+  const fromDate = params.get('fromDate');
+  const toDate = params.get('toDate');
+  if (!fromDate) return invalidQuery('fromDate', 'REQUIRED', 'Chọn ngày bắt đầu.');
+  if (!toDate) return invalidQuery('toDate', 'REQUIRED', 'Chọn ngày kết thúc.');
+
+  const scope = params.get('scope');
+  if (scope !== null && scope !== 'ACCOUNT' && scope !== 'SYSTEM') {
+    return invalidQuery('scope', 'INVALID_VALUE', 'Phạm vi báo cáo không hợp lệ.');
+  }
+
+  const accountId = params.get('accountId')?.toLowerCase();
+  if (accountId !== undefined && !reportAccountIdPattern.test(accountId)) {
+    return invalidQuery('accountId', 'INVALID_FORMAT', 'Mã tài khoản phải là UUID hợp lệ.');
+  }
+
+  const dateRange = parseMockDateRange(fromDate, toDate);
+  if ('code' in dateRange) return dateRange;
+  if (scope === 'SYSTEM') return { status: 403, code: 'FORBIDDEN', message: 'Báo cáo toàn hệ thống dành cho quản trị viên.' };
+
+  const account = getMockAccount(userId);
+  if (!account) return { status: 404, code: 'ACCOUNT_NOT_FOUND', message: 'Bạn chưa mở tài khoản VND.' };
+  if (accountId !== undefined && accountId !== account.id) {
+    return { status: 404, code: 'ACCOUNT_NOT_FOUND', message: 'Không tìm thấy tài khoản.' };
+  }
+
+  return { accountId: account.id, fromDate, toDate, dateRange };
+}
+
+function* accountReportTransfers({ accountId, dateRange }: AccountReportContext) {
+  for (const transfer of transfersById.values()) {
+    if (transfer.status !== 'SUCCEEDED' || !transfer.committedAt) continue;
+    if (transfer.fromAccountId !== accountId && transfer.toAccountId !== accountId) continue;
+
+    const committedAt = Date.parse(transfer.committedAt);
+    if (committedAt >= dateRange.startUtc && committedAt < dateRange.endUtcExclusive) {
+      yield { transfer, committedAt: transfer.committedAt };
+    }
+  }
+}
+
+export function getMockAccountReportSummary(params: URLSearchParams, userId: string): ReportSummary | TransferMockError {
+  const fieldError = validateQueryFields(params, reportFields);
+  if (fieldError) return fieldError;
+  const report = resolveMockAccountReport(params, userId);
+  if ('code' in report) return report;
+
+  let transactionCount = 0;
+  let incomingCount = 0;
+  let outgoingCount = 0;
+  let totalIncoming = 0n;
+  let totalOutgoing = 0n;
+  for (const { transfer } of accountReportTransfers(report)) {
+    transactionCount += 1;
+    const amount = BigInt(transfer.amount);
+    if (transfer.toAccountId === report.accountId) {
+      incomingCount += 1;
+      totalIncoming += amount;
+    }
+    if (transfer.fromAccountId === report.accountId) {
+      outgoingCount += 1;
+      totalOutgoing += amount;
+    }
+  }
+
+  return {
+    scope: 'ACCOUNT',
+    accountId: report.accountId,
+    fromDate: report.fromDate,
+    toDate: report.toDate,
+    currency: 'VND',
+    timeZone: 'Asia/Ho_Chi_Minh',
+    transactionCount,
+    incomingCount,
+    outgoingCount,
+    totalIncoming: totalIncoming.toString(),
+    totalOutgoing: totalOutgoing.toString(),
+    transferVolume: null,
+    generatedAt: new Date().toISOString(),
+    consistency: 'EVENTUAL',
+  };
+}
+
+function quoteCsvCell(value: string) {
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
+export function exportMockAccountReport(params: URLSearchParams, userId: string): { filename: string; csv: string } | TransferMockError {
+  const fieldError = validateQueryFields(params, exportFields);
+  if (fieldError) return fieldError;
+
+  const direction = params.get('direction');
+  if (direction !== null && !directions.has(direction)) {
+    return invalidQuery('direction', 'INVALID_VALUE', 'Chiều tiền không hợp lệ.');
+  }
+
+  const report = resolveMockAccountReport(params, userId);
+  if ('code' in report) return report;
+
+  const rows: Array<{ transfer: Transfer; committedAt: string }> = [];
+  for (const row of accountReportTransfers(report)) {
+    if (direction === 'OUTGOING' && row.transfer.fromAccountId !== report.accountId) continue;
+    if (direction === 'INCOMING' && row.transfer.toAccountId !== report.accountId) continue;
+    if (rows.length === exportMaxRows) {
+      return {
+        status: 409,
+        code: 'EXPORT_TOO_LARGE',
+        message: 'Tệp vượt quá 10.000 dòng dữ liệu. Hãy chọn kỳ báo cáo ngắn hơn.',
+      };
+    }
+    rows.push(row);
+  }
+
+  rows.sort((a, b) => a.committedAt.localeCompare(b.committedAt) || a.transfer.id.localeCompare(b.transfer.id));
+  const lines = rows.map(({ transfer, committedAt }) => {
+    const description = /^[=+\-@\x00-\x1f\x7f]/.test(transfer.description)
+      ? `'${transfer.description}`
+      : transfer.description;
+    return [
+      transfer.id,
+      committedAt,
+      transfer.fromAccountNumber,
+      transfer.toAccountNumber,
+      transfer.fromAccountId === report.accountId ? 'OUTGOING' : 'INCOMING',
+      transfer.amount,
+      transfer.currency,
+      description,
+    ].map(quoteCsvCell).join(',');
+  });
+
+  return {
+    filename: `transactions-${report.fromDate}-${report.toDate}.csv`,
+    csv: `\uFEFF${[exportHeader, ...lines].join('\r\n')}\r\n`,
+  };
 }
 
 export function createMockTransfer(userId: string, rawKey: string | null, input: unknown): TransferMockResult {
@@ -112,13 +380,15 @@ export function createMockTransfer(userId: string, rawKey: string | null, input:
 
     const completion = new Date().toISOString();
     const reasonCode = applyMockTransfer(userId, recipientUserId, transfer.amount, completion);
-    transfersById.set(transfer.id, {
+    const settled: Transfer = {
       ...transfer,
       status: reasonCode ? 'REJECTED' : 'SUCCEEDED',
       reasonCode,
       updatedAt: completion,
       committedAt: reasonCode ? null : completion,
-    });
+    };
+    transfersById.set(transfer.id, settled);
+    recordMockTransferNotifications(settled, recipientUserId);
   }
 
   if (source.status !== 'ACTIVE' || recipient.status !== 'ACTIVE' || BigInt(source.balance) < BigInt(body.amount)) {

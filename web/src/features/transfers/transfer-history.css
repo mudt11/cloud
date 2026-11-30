@@ -1,0 +1,280 @@
+.transfer-history,
+.transfer-detail-page {
+  container-type: inline-size;
+  display: grid;
+  gap: clamp(1.15rem, 3vw, 1.65rem);
+}
+
+.history-heading .page-description {
+  margin-top: 0.5rem;
+}
+
+.history-filters,
+.history-list {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.history-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  align-items: start;
+  gap: 0.85rem;
+  padding: clamp(0.9rem, 2vw, 1.2rem);
+}
+
+.history-filters .form-input {
+  min-width: 0;
+}
+
+.history-apply {
+  min-height: 3rem;
+  margin-top: calc(0.9375rem * 1.5 + 0.45rem);
+  padding-inline: clamp(0.9rem, 2.3vw, 1.5rem);
+}
+
+.history-results > .state-panel {
+  margin-top: 0;
+}
+
+.history-table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 0.9375rem;
+  text-align: left;
+}
+
+.history-table th,
+.history-table td {
+  padding: 0.8rem clamp(0.65rem, 1.5vw, 1.2rem);
+}
+
+.history-table th {
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-muted);
+  background: #eef3f9;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.history-table th:first-child {
+  border-start-start-radius: calc(var(--radius-card) - 1px);
+}
+
+.history-table th:last-child {
+  border-start-end-radius: calc(var(--radius-card) - 1px);
+}
+
+.history-table tr + tr td {
+  border-top: 1px solid var(--color-border);
+}
+
+.history-time,
+.history-counterparty,
+.history-amount {
+  font-variant-numeric: tabular-nums;
+}
+
+.history-time,
+.history-direction {
+  color: var(--color-muted);
+}
+
+.history-table .history-amount {
+  text-align: right;
+  font-weight: 650;
+}
+
+.history-amount--credit {
+  color: #176147;
+}
+
+.history-status {
+  display: inline-block;
+  padding: 0.2rem 0.55rem;
+  border-radius: 1rem;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.history-status--pending {
+  color: #765016;
+  background: #fdf1d8;
+}
+
+.history-status--succeeded {
+  color: #176147;
+  background: #e7f4ed;
+}
+
+.history-status--rejected {
+  color: var(--color-danger);
+  background: #fbecef;
+}
+
+.history-table td.history-action {
+  padding-block: 0;
+  text-align: end;
+}
+
+.history-detail-link,
+.transfer-detail-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.history-detail-link {
+  min-height: 2.75rem;
+  padding-inline: 0.3rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.transfer-detail-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+  color: var(--color-muted);
+  font-size: 0.9375rem;
+}
+
+.transfer-detail-page > .state-panel {
+  margin-top: 0;
+}
+
+.transfer-detail-summary {
+  display: grid;
+  justify-items: start;
+  gap: 0.35rem;
+}
+
+.transfer-detail-total {
+  color: var(--color-navy);
+  font-size: clamp(1.65rem, 5vw, 2.15rem);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.transfer-detail-card .transfer-details {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.transfer-detail-card .transfer-detail-actions {
+  justify-content: flex-start;
+  border-top: 1px solid var(--color-border);
+  padding-top: 0.85rem;
+}
+
+.transfer-detail-back {
+  text-decoration: none;
+}
+
+.history-pagination,
+.history-pagination nav {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.history-pagination {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--color-border);
+  padding: 0.65rem clamp(0.9rem, 2vw, 1.2rem);
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-pagination button {
+  display: grid;
+  min-width: 2.75rem;
+  padding: 0.45rem;
+  place-items: center;
+}
+
+@container (width <= 44rem) {
+  .history-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .history-apply {
+    grid-column: 1 / -1;
+    justify-self: end;
+    margin-top: 0;
+  }
+}
+
+@container (width <= 41rem) {
+  .history-table,
+  .history-table tbody {
+    display: block;
+  }
+
+  .history-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .history-table tbody tr {
+    display: grid;
+    grid-template: 'time state' auto 'account amount' auto 'direction detail' auto / minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.25rem 0.7rem;
+    padding: 0.85rem 0.9rem;
+  }
+
+  .history-table tr + tr {
+    border-top: 1px solid var(--color-border);
+  }
+
+  .history-table td,
+  .history-table tr + tr td {
+    padding: 0;
+    border: 0;
+  }
+
+  .history-time { grid-area: time; }
+  .history-counterparty { grid-area: account; }
+  .history-direction { grid-area: direction; }
+  .history-amount { grid-area: amount; }
+  .history-state { grid-area: state; justify-self: end; }
+  .history-action { grid-area: detail; justify-self: end; }
+
+  .history-time,
+  .history-direction {
+    font-size: 0.8125rem;
+  }
+}
+
+@container (width <= 27rem) {
+  .transfer-detail-card .transfer-details > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+
+  .transfer-detail-card .transfer-details dd {
+    text-align: start;
+  }
+}
+
+@container (width <= 23rem) {
+  .history-filters .form-input {
+    padding-inline: 0.55rem;
+  }
+
+  .history-apply {
+    justify-self: stretch;
+  }
+}

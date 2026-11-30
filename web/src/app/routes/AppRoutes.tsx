@@ -3,6 +3,11 @@ import { AccountHomePage } from '../../features/accounts/AccountHomePage';
 import { LoginPage } from '../../features/auth/LoginPage';
 import { ProfilePage } from '../../features/auth/ProfilePage';
 import { RegisterPage } from '../../features/auth/RegisterPage';
+import { NotificationInboxProvider, notificationsPath } from '../../features/notifications/NotificationInboxProvider';
+import { NotificationsPage } from '../../features/notifications/NotificationsPage';
+import { TransactionReportPage } from '../../features/reports/TransactionReportPage';
+import { TransferDetailPage } from '../../features/transfers/TransferDetailPage';
+import { TransferHistoryPage } from '../../features/transfers/TransferHistoryPage';
 import { TransferPage } from '../../features/transfers/TransferPage';
 import type { UserRole } from '../../shared/api/contracts';
 import { destinationForRole, useSession } from '../../shared/session/SessionProvider';
@@ -71,9 +76,14 @@ export function AppRoutes() {
       </Route>
 
       <Route element={<RequireRole role="CUSTOMER" />}>
-        <Route element={<WorkspaceLayout kind="customer" />}>
+        <Route element={<NotificationInboxProvider><WorkspaceLayout kind="customer" /></NotificationInboxProvider>}>
           <Route path="tong-quan" element={<AccountHomePage />} />
           <Route path="chuyen-tien" element={<TransferPage />} />
+          <Route path="lich-su-giao-dich" element={<TransferHistoryPage />}>
+            <Route path=":transferId" element={<TransferDetailPage />} />
+          </Route>
+          <Route path="bao-cao-giao-dich" element={<TransactionReportPage />} />
+          <Route path={notificationsPath} element={<NotificationsPage />} />
           <Route path="ho-so" element={<ProfilePage />} />
         </Route>
       </Route>
