@@ -1,8 +1,22 @@
-import { ArrowRightLeft, Landmark, LayoutGrid, LogOut, ShieldCheck, UserRound } from 'lucide-react';
+import { ArrowRightLeft, Bell, ChartNoAxesColumn, History, Landmark, LayoutGrid, LogOut, ShieldCheck, UserRound } from 'lucide-react';
 import { Link, NavLink, Outlet } from 'react-router';
+import { notificationsPath, useNotificationInbox } from '../../features/notifications/NotificationInboxProvider';
 import { useSession } from '../../shared/session/SessionProvider';
 
 type WorkspaceKind = 'customer' | 'admin';
+
+function NotificationBell() {
+  const { unreadCount } = useNotificationInbox();
+  const visibleCount = unreadCount && unreadCount > 99 ? '99+' : unreadCount;
+  const label = unreadCount ? `Thông báo, ${unreadCount} chưa đọc` : 'Thông báo';
+
+  return (
+    <NavLink to={notificationsPath} className="notification-bell" aria-label={label} title={label}>
+      <Bell size={20} aria-hidden="true" />
+      {!!unreadCount && <span className="notification-bell-count" aria-hidden="true">{visibleCount}</span>}
+    </NavLink>
+  );
+}
 
 export function WorkspaceLayout({ kind }: { kind: WorkspaceKind }) {
   const { session, signOut } = useSession();
@@ -26,10 +40,24 @@ export function WorkspaceLayout({ kind }: { kind: WorkspaceKind }) {
             <span>{isAdmin ? 'Quản trị' : 'Tổng quan'}</span>
           </NavLink>
           {!isAdmin && (
-            <NavLink to="/chuyen-tien">
-              <ArrowRightLeft aria-hidden="true" size={19} />
-              <span>Chuyển tiền</span>
-            </NavLink>
+            <>
+              <NavLink to="/chuyen-tien">
+                <ArrowRightLeft aria-hidden="true" size={19} />
+                <span>Chuyển tiền</span>
+              </NavLink>
+              <NavLink to="/lich-su-giao-dich">
+                <History aria-hidden="true" size={19} />
+                <span>Lịch sử giao dịch</span>
+              </NavLink>
+              <NavLink to="/bao-cao-giao-dich">
+                <ChartNoAxesColumn aria-hidden="true" size={19} />
+                <span>Báo cáo giao dịch</span>
+              </NavLink>
+              <NavLink to={notificationsPath}>
+                <Bell aria-hidden="true" size={19} />
+                <span>Thông báo</span>
+              </NavLink>
+            </>
           )}
           <NavLink to={profile}>
             <UserRound aria-hidden="true" size={19} />
@@ -47,6 +75,7 @@ export function WorkspaceLayout({ kind }: { kind: WorkspaceKind }) {
           <p>{workspaceTitle}</p>
           <div className="workspace-topbar-actions">
             <span className="simulation-label">Môi trường mô phỏng</span>
+            {!isAdmin && <NotificationBell />}
             {session && (
               <Link to={profile} className="workspace-identity">
                 <span className="workspace-avatar" aria-hidden="true">

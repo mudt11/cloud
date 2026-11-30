@@ -14,7 +14,15 @@ import {
 } from './mock-user';
 import { accountNumberPattern } from '../../features/transfers/transfer-validation';
 import { findMockAccountByNumber, getMockAccount, openMockAccount } from './mock-account';
-import { createMockTransfer, getMockTransfer, mockTransferIdPattern } from './mock-transfer';
+import { listMockNotifications, markMockNotificationRead } from './mock-notification';
+import {
+  createMockTransfer,
+  exportMockAccountReport,
+  getMockAccountReportSummary,
+  getMockTransfer,
+  listMockTransfers,
+  mockTransferIdPattern,
+} from './mock-transfer';
 
 const rateWindows = new Map<string, number[]>();
 const windowLength = 60_000;
@@ -181,6 +189,90 @@ export async function mockTransport(request: ApiRequest): Promise<Response> {
       return success(result.transfer, 202);
     }
     return success(result.transfer, result.replayed ? 200 : 201);
+  }
+
+  if (url.pathname === '/api/v1/transfers' && request.method === 'GET') {
+    const session = getMockSession(request.headers.get('Authorization'));
+    if (!session) return unauthenticated();
+
+    const result = listMockTransfers(url.searchParams, session.userId, session.role === 'ADMIN');
+    if ('code' in result) return error(result.status, result.code, result.message, result.details);
+    return Response.json({ ...result, requestId }, { headers: responseHeaders });
+  }
+
+  if (url.pathname === '/api/v1/reports/summary' && request.method === 'GET') {
+    const session = getMockSession(request.headers.get('Authorization'));
+    if (!session) return unauthenticated();
+    if (session.role !== 'CUSTOMER') return error(403, 'FORBIDDEN', 'Chức năng này dành cho khách hàng.');
+
+    const result = getMockAccountReportSummary(url.searchParams, session.userId);
+    if ('code' in result) return error(result.status, result.code, result.message, result.details);
+    return success(result);
+  }
+
+  if (url.pathname === '/api/v1/reports/export' && request.method === 'GET') {
+    const session = getMockSession(request.headers.get('Authorization'));
+    if (!session) return unauthenticated();
+    if (session.role !== 'CUSTOMER') return error(403, 'FORBIDDEN', 'Chức năng này dành cho khách hàng.');
+
+    const delay = rateDelay('report-export:' + session.userId, 5);
+    if (delay) return limited(delay);
+
+    const result = exportMockAccountReport(url.searchParams, session.userId);
+    if ('code' in result) return error(result.status, result.code, result.message, result.details);
+
+    responseHeaders.set('Content-Type', 'text/csv; charset=utf-8');
+    responseHeaders.set('Content-Disposition', `attachment; filename="${result.filename}"`);
+    return new Response(result.csv, { headers: responseHeaders });
+  }
+
+  if (url.pathname === '/api/v1/notifications' && request.method === 'GET') {
+    const session = getMockSession(request.headers.get('Authorization'));
+    if (!session) return unauthenticated();
+
+    const result = listMockNotifications(url.searchParams, session.userId);
+    if ('code' in result) return error(400, result.code, result.message, result.details);
+    return Response.json({ ...result, requestId }, { headers: responseHeaders });
+  }
+
+  const notificationRead = /^\/api\/v1\/notifications\/([^/]+)\/read$/.exec(url.pathname);
+  if (notificationRead && request.method === 'PATCH') {
+    const session = getMockSession(request.headers.get('Authorization'));
+    if (!session) return unauthenticated();
+
+    let notificationId: string;
+    try {
+      notificationId = decodeURIComponent(notificationRead[1]).trim().toLowerCase();
+    } catch {
+      notificationId = '';
+    }
+    if (!mockTransferIdPattern.test(notificationId)) {
+      return error(400, 'VALIDATION_ERROR', 'Mã thông báo phải là UUID hợp lệ.', [
+        { field: 'notificationId', code: 'INVALID_FORMAT', message: 'Mã thông báo không hợp lệ.' },
+      ]);
+    }
+    if (url.searchParams.size) {
+      return error(400, 'VALIDATION_ERROR', 'Yêu cầu đánh dấu đã đọc không hỗ trợ tham số query.',
+        Array.from(url.searchParams.keys(), (key) => ({
+          field: `query.${key}`, code: 'UNKNOWN_FIELD', message: 'Tham số này không được hỗ trợ.',
+        })));
+    }
+
+    const body = request.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return error(400, 'VALIDATION_ERROR', 'Nội dung đánh dấu đã đọc phải là đối tượng rỗng.', [
+        { field: 'body', code: 'INVALID_FORMAT', message: 'Gửi một đối tượng JSON rỗng.' },
+      ]);
+    }
+    const fields = Object.keys(body);
+    if (fields.length) {
+      return error(400, 'VALIDATION_ERROR', 'Nội dung đánh dấu đã đọc phải là đối tượng rỗng.',
+        fields.map((field) => ({ field, code: 'UNKNOWN_FIELD', message: 'Trường này không được hỗ trợ.' })));
+    }
+
+    const notification = markMockNotificationRead(session.userId, notificationId);
+    if (!notification) return error(404, 'RESOURCE_NOT_FOUND', 'Không tìm thấy thông báo.');
+    return success(notification);
   }
 
   const transferDetail = /^\/api\/v1\/transfers\/([^/]+)$/.exec(url.pathname);

@@ -1,6 +1,6 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { ChangeEvent, ClipboardEvent, FormEvent } from 'react';
-import { CircleCheck, Landmark, Search } from 'lucide-react';
+import { CircleCheck, Landmark } from 'lucide-react';
 import { ApiError } from '../../shared/api/client';
 import type { Account, RecipientLookup } from '../../shared/api/contracts';
 import { useRetryAfter } from '../../shared/api/useRetryAfter';
@@ -26,23 +26,87 @@ interface TransferFormProps {
   onReview: (data: TransferReview) => void;
 }
 
+type LookupResult =
+  | { kind: 'verified'; recipient: RecipientLookup }
+  | { kind: 'not-found' }
+  | { kind: 'error'; message: string };
+
+const lookupDelayMs = 250;
+
 export function TransferForm({ source, accessToken, previous, onReview }: TransferFormProps) {
   const descriptionId = useId();
   const [number, setNumber] = useState(previous?.body.toAccountNumber ?? '');
   const [amount, setAmount] = useState(previous?.body.amount ?? '');
   const [description, setDescription] = useState(previous?.body.description ?? '');
-  const [recipient, setRecipient] = useState(previous?.recipient);
-  const [numberError, setNumberError] = useState('');
+  const [lookup, setLookup] = useState<LookupResult | undefined>(() => {
+    if (previous && previous.recipient.accountNumber === previous.body.toAccountNumber) {
+      return { kind: 'verified', recipient: previous.recipient };
+    }
+    return undefined;
+  });
   const [amountError, setAmountError] = useState('');
   const [descriptionError, setDescriptionError] = useState('');
-  const [lookupProblem, setLookupProblem] = useState('');
-  const [lookingUp, setLookingUp] = useState(false);
   const lookupVersion = useRef(0);
   const retry = useRetryAfter();
+  const rateLimited = retry.seconds > 0;
+  const validNumber = accountNumberPattern.test(number);
+  const ownAccount = validNumber && number === source.accountNumber;
+  const canLookUp = validNumber && !ownAccount;
+  const recipient = canLookUp && lookup?.kind === 'verified' && lookup.recipient.accountNumber === number
+    ? lookup.recipient
+    : undefined;
+  const lookingUp = canLookUp && !lookup && !rateLimited;
+
+  let numberError = '';
+  if (ownAccount) numberError = 'Chọn tài khoản nhận khác tài khoản nguồn.';
+  else if (!validNumber && number.length >= 10) numberError = 'Nhập đúng 10 chữ số của tài khoản nhận.';
+  else if (lookup?.kind === 'not-found') numberError = 'Không tìm thấy số tài khoản này.';
+
   const descriptionLength = Array.from(normalizeTransferDescription(description)).length;
   const balanceWarning = amountExceedsBalance(amount, source.balance)
     ? 'Số tiền vượt số dư hiện có (' + formatVnd(source.balance) + ').'
     : '';
+
+  const rememberRetry = useEffectEvent((error: ApiError) => {
+    if (error.retryAfterSeconds) retry.start(error.retryAfterSeconds);
+  });
+
+  useEffect(() => {
+    if (!lookingUp) return;
+    const version = lookupVersion.current;
+    let active = true;
+    const isCurrent = () => active && version === lookupVersion.current;
+
+    async function verifyRecipient() {
+      if (!isCurrent()) return;
+      try {
+        const result = await lookUpRecipient(accessToken, number);
+        if (!isCurrent()) return;
+
+        if (result.accountNumber !== number || typeof result.accountName !== 'string' || !result.accountName.trim()) {
+          setLookup({ kind: 'error', message: 'MiniBank chưa xác minh được tên người nhận.' });
+          return;
+        }
+        setLookup({ kind: 'verified', recipient: result });
+      } catch (error) {
+        if (!isCurrent()) return;
+
+        if (error instanceof ApiError && error.code === 'RECIPIENT_NOT_FOUND') {
+          setLookup({ kind: 'not-found' });
+          return;
+        }
+        if (error instanceof ApiError) rememberRetry(error);
+        const message = error instanceof ApiError ? error.message : 'Không xác minh được người nhận.';
+        setLookup({ kind: 'error', message });
+      }
+    }
+
+    const timer = window.setTimeout(() => { void verifyRecipient(); }, lookupDelayMs);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [accessToken, lookingUp, number]);
 
   function updateAmount(input: HTMLInputElement, value: string, caret: number, inputType?: string) {
     const next = editTransferAmount(amount, value, caret, inputType);
@@ -80,61 +144,23 @@ export function TransferForm({ source, accessToken, previous, onReview }: Transf
     updateAmount(input, value, start + pasted.length);
   }
 
-  function validateNumber() {
-    if (!accountNumberPattern.test(number)) return 'Nhập đúng 10 chữ số của tài khoản nhận.';
-    if (number === source.accountNumber) return 'Chọn tài khoản nhận khác tài khoản nguồn.';
-    return '';
-  }
-
   function changeNumber(value: string) {
+    if (value === number) return;
     lookupVersion.current += 1;
     setNumber(value);
-    setRecipient(undefined);
-    setNumberError('');
-    setLookupProblem('');
-    setLookingUp(false);
-  }
-
-  async function lookup() {
-    if (lookingUp || retry.seconds) return;
-
-    const errorMessage = validateNumber();
-    setNumberError(errorMessage);
-    setLookupProblem('');
-    if (errorMessage) return;
-
-    const started = ++lookupVersion.current;
-    setRecipient(undefined);
-    setLookingUp(true);
-    try {
-      const result = await lookUpRecipient(accessToken, number);
-      if (started === lookupVersion.current) setRecipient(result);
-    } catch (error) {
-      if (started !== lookupVersion.current) return;
-
-      if (error instanceof ApiError && error.code === 'RECIPIENT_NOT_FOUND') {
-        setNumberError('Không tìm thấy số tài khoản này.');
-      } else {
-        if (error instanceof ApiError && error.retryAfterSeconds) retry.start(error.retryAfterSeconds);
-        setLookupProblem(error instanceof ApiError ? error.message : 'Không xác minh được người nhận. Vui lòng thử lại.');
-      }
-    } finally {
-      if (started === lookupVersion.current) setLookingUp(false);
-    }
+    setLookup(undefined);
   }
 
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (lookingUp || balanceWarning || amountError) return;
+    if (!recipient || balanceWarning || amountError) return;
 
     const normalizedAmount = normalizeTransferAmount(amount);
     const normalizedDescription = normalizeTransferDescription(description);
-    const invalidNumber = validateNumber() || (!recipient ? 'Kiểm tra người nhận trước khi tiếp tục.' : '');
-    setNumberError(invalidNumber);
     setAmountError(normalizedAmount ? '' : 'Nhập số tiền nguyên từ 1 đến 1.000.000.000 VND.');
     setDescriptionError(descriptionLength > 140 ? 'Nội dung tối đa 140 ký tự.' : '');
 
-    if (invalidNumber || !recipient || !normalizedAmount || descriptionLength > 140) return;
+    if (!normalizedAmount || descriptionLength > 140) return;
 
     onReview({
       source,
@@ -164,31 +190,36 @@ export function TransferForm({ source, accessToken, previous, onReview }: Transf
       </div>
 
       <form className="transfer-form" onSubmit={review} noValidate>
-        <div className="transfer-recipient">
-          <FormField
-            label="Số tài khoản nhận"
-            name="toAccountNumber"
-            inputMode="numeric"
-            autoComplete="off"
-            maxLength={10}
-            value={number}
-            error={numberError}
-            placeholder="Nhập 10 chữ số"
-            required
-            onChange={(event) => changeNumber(event.target.value)}
-          />
-          <button
-            type="button"
-            className="secondary-button transfer-lookup-button"
-            onClick={lookup}
-            disabled={lookingUp || retry.seconds > 0}
-          >
-            <Search aria-hidden="true" size={17} />
-            {lookingUp ? 'Đang kiểm tra…' : retry.seconds ? 'Chờ ' + retry.seconds + ' giây' : 'Kiểm tra'}
-          </button>
-        </div>
+        <FormField
+          label="Số tài khoản nhận"
+          name="toAccountNumber"
+          inputMode="numeric"
+          autoComplete="off"
+          value={number}
+          error={numberError}
+          placeholder="Nhập 10 chữ số"
+          required
+          aria-busy={lookingUp || undefined}
+          onChange={(event) => changeNumber(event.currentTarget.value)}
+        />
 
-        {lookupProblem && <RequestNotice tone="error">{lookupProblem}</RequestNotice>}
+        {lookingUp && <p className="field-message" role="status">Đang tra cứu người nhận…</p>}
+        {canLookUp && !lookup && rateLimited && (
+          <p className="field-message" role="status">Sẽ tra cứu lại sau {retry.seconds} giây.</p>
+        )}
+        {lookup?.kind === 'error' && (
+          <div className="transfer-lookup-error">
+            <RequestNotice tone="error">{lookup.message}</RequestNotice>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setLookup(undefined)}
+              disabled={rateLimited}
+            >
+              {rateLimited ? `Thử lại sau ${retry.seconds} giây` : 'Thử lại tra cứu'}
+            </button>
+          </div>
+        )}
         {recipient && (
           <div className="recipient-verified" role="status">
             <CircleCheck aria-hidden="true" size={19} />
@@ -234,7 +265,7 @@ export function TransferForm({ source, accessToken, previous, onReview }: Transf
         <button
           type="submit"
           className="primary-link transfer-primary"
-          disabled={lookingUp || Boolean(balanceWarning || amountError)}
+          disabled={!recipient || Boolean(balanceWarning || amountError)}
         >
           Tiếp tục
         </button>
