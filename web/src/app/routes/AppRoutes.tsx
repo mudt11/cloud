@@ -1,11 +1,11 @@
-import { Link, Navigate, Outlet, Route, Routes } from 'react-router';
+import { Link, Navigate, Outlet, Route, Routes, useSearchParams } from 'react-router';
 import { AccountHomePage } from '../../features/accounts/AccountHomePage';
 import { LoginPage } from '../../features/auth/LoginPage';
-import { ProfilePage } from '../../features/auth/ProfilePage';
 import { RegisterPage } from '../../features/auth/RegisterPage';
 import { NotificationInboxProvider, notificationsPath } from '../../features/notifications/NotificationInboxProvider';
 import { NotificationsPage } from '../../features/notifications/NotificationsPage';
 import { TransactionReportPage } from '../../features/reports/TransactionReportPage';
+import { settingsQueryKey } from '../../features/settings/SettingsPage';
 import { TransferDetailPage } from '../../features/transfers/TransferDetailPage';
 import { TransferHistoryPage } from '../../features/transfers/TransferHistoryPage';
 import { TransferPage } from '../../features/transfers/TransferPage';
@@ -51,6 +51,12 @@ function WorkspacePreview({ title, description }: { title: string; description: 
   );
 }
 
+function SettingsRedirect({ home }: { home: string }) {
+  const [search] = useSearchParams();
+  const settings = new URLSearchParams({ [settingsQueryKey]: search.get('tab') ?? 'ho-so' });
+  return <Navigate replace to={{ pathname: home, search: settings.toString() }} />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -84,7 +90,8 @@ export function AppRoutes() {
           </Route>
           <Route path="bao-cao-giao-dich" element={<TransactionReportPage />} />
           <Route path={notificationsPath} element={<NotificationsPage />} />
-          <Route path="ho-so" element={<ProfilePage />} />
+          <Route path="cai-dat" element={<SettingsRedirect home="/tong-quan" />} />
+          <Route path="ho-so" element={<SettingsRedirect home="/tong-quan" />} />
         </Route>
       </Route>
 
@@ -97,7 +104,8 @@ export function AppRoutes() {
               description="Khu vực dành cho các chức năng quản lý tài khoản và giao dịch."
             />}
           />
-          <Route path="ho-so" element={<ProfilePage />} />
+          <Route path="cai-dat" element={<SettingsRedirect home="/quan-tri" />} />
+          <Route path="ho-so" element={<SettingsRedirect home="/quan-tri" />} />
         </Route>
       </Route>
     </Routes>

@@ -7,6 +7,7 @@ import { verifyMockSmartPin } from '../../shared/mocks/mock-smart-pin';
 import { useSession } from '../../shared/session/SessionProvider';
 import { PageState } from '../../shared/ui/PageState';
 import { getMyAccount } from '../accounts/account-api';
+import { readSavedRecipients, saveRecipient } from './saved-recipients';
 import { TransferForm } from './TransferForm';
 import { TransferResult } from './TransferResult';
 import { TransferReviewPanel } from './TransferReview';
@@ -33,6 +34,7 @@ export function TransferPage() {
   const [review, setReview] = useState<TransferReview>();
   const [reviewing, setReviewing] = useState(false);
   const [intent, setIntent] = useState(() => userId ? readTransferIntent(userId) : undefined);
+  const [savedRecipients, setSavedRecipients] = useState(() => userId ? readSavedRecipients(userId) : []);
   const [problem, setProblem] = useState<string>();
   const [sending, setSending] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -189,6 +191,15 @@ export function TransferPage() {
     reloadSource();
   }
 
+  function saveCurrentRecipient() {
+    if (!userId || intent?.transfer?.status !== 'SUCCEEDED'
+      || intent.transfer.toAccountNumber !== intent.recipient.accountNumber) return false;
+
+    if (!saveRecipient(userId, intent.recipient)) return false;
+    setSavedRecipients(readSavedRecipients(userId));
+    return true;
+  }
+
   return (
     <section className="transfer-page">
       <header>
@@ -204,6 +215,8 @@ export function TransferPage() {
           checking={checking}
           automaticCheckEnded={automaticCheckEnded}
           problem={problem}
+          recipientSaved={savedRecipients.some(({ accountNumber }) => accountNumber === intent.transfer?.toAccountNumber)}
+          onSaveRecipient={saveCurrentRecipient}
           onRetry={() => void send(intent)}
           onCheck={() => void checkStatus()}
           onNewTransfer={newTransfer}
@@ -247,6 +260,7 @@ export function TransferPage() {
               source={source.account}
               accessToken={accessToken}
               previous={review}
+              savedRecipients={savedRecipients}
               onReview={(data) => {
                 setReview(data);
                 setReviewing(true);

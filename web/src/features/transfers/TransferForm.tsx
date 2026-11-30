@@ -7,6 +7,7 @@ import { useRetryAfter } from '../../shared/api/useRetryAfter';
 import { formatVnd } from '../../shared/format/format-vnd';
 import { FormField } from '../../shared/ui/FormField';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
+import type { SavedRecipient } from './saved-recipients';
 import { lookUpRecipient } from './transfer-api';
 import type { TransferReview } from './transfer-intent';
 import {
@@ -23,6 +24,7 @@ interface TransferFormProps {
   source: Account;
   accessToken: string;
   previous?: TransferReview;
+  savedRecipients: readonly SavedRecipient[];
   onReview: (data: TransferReview) => void;
 }
 
@@ -33,8 +35,9 @@ type LookupResult =
 
 const lookupDelayMs = 250;
 
-export function TransferForm({ source, accessToken, previous, onReview }: TransferFormProps) {
+export function TransferForm({ source, accessToken, previous, savedRecipients, onReview }: TransferFormProps) {
   const descriptionId = useId();
+  const savedRecipientId = useId();
   const [number, setNumber] = useState(previous?.body.toAccountNumber ?? '');
   const [amount, setAmount] = useState(previous?.body.amount ?? '');
   const [description, setDescription] = useState(previous?.body.description ?? '');
@@ -56,6 +59,8 @@ export function TransferForm({ source, accessToken, previous, onReview }: Transf
     ? lookup.recipient
     : undefined;
   const lookingUp = canLookUp && !lookup && !rateLimited;
+  const selectableRecipients = savedRecipients.filter((saved) => saved.accountNumber !== source.accountNumber);
+  const selectedRecipient = selectableRecipients.some((saved) => saved.accountNumber === number) ? number : '';
 
   let numberError = '';
   if (ownAccount) numberError = 'Chọn tài khoản nhận khác tài khoản nguồn.';
@@ -190,6 +195,22 @@ export function TransferForm({ source, accessToken, previous, onReview }: Transf
       </div>
 
       <form className="transfer-form" onSubmit={review} noValidate>
+        {selectableRecipients.length > 0 && (
+          <div className="form-field transfer-saved-recipients">
+            <label htmlFor={savedRecipientId}>Người nhận đã lưu</label>
+            <select
+              id={savedRecipientId}
+              className="form-input"
+              value={selectedRecipient}
+              onChange={(event) => changeNumber(event.currentTarget.value)}
+            >
+              <option value="">Chọn người nhận</option>
+              {selectableRecipients.map(({ accountNumber, accountName }) => (
+                <option key={accountNumber} value={accountNumber}>{accountName} · {accountNumber}</option>
+              ))}
+            </select>
+          </div>
+        )}
         <FormField
           label="Số tài khoản nhận"
           name="toAccountNumber"

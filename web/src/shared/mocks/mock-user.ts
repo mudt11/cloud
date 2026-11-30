@@ -1,4 +1,4 @@
-import type { LoginData, User, UserRole } from '../api/contracts';
+import type { LoginData, ProfilePersonalization, User, UserProfileDetails, UserRole } from '../api/contracts';
 
 interface UserRecord {
   user: User;
@@ -68,7 +68,9 @@ function rememberUser(record: UserRecord) {
 
 initialUsers.forEach((user) => rememberUser({ user, password: demoPassword }));
 
-export function registerMockUser(email: string, password: string, displayName: string): User | undefined {
+export function registerMockUser(
+  email: string, password: string, displayName: string, profileDetails?: UserProfileDetails,
+): User | undefined {
   if (usersByEmail.has(email)) return undefined;
 
   const user: User = {
@@ -77,6 +79,7 @@ export function registerMockUser(email: string, password: string, displayName: s
     displayName,
     role: 'CUSTOMER',
     createdAt: new Date().toISOString(),
+    ...(profileDetails && { profileDetails }),
   };
   rememberUser({ user, password });
   return user;
@@ -90,7 +93,7 @@ export function signInMockUser(email: string, password: string): LoginData | und
   const expiresIn = 900;
   sessions.set(accessToken, {
     userId: record.user.id,
-    nameAtSignIn: record.user.displayName,
+    nameAtSignIn: record.user.profileDetails?.fullName || record.user.displayName,
     role: record.user.role,
     expiresAt: Date.now() + expiresIn * 1000,
   });
@@ -108,10 +111,50 @@ export function getMockUser(userId: string) {
   return usersById.get(userId)?.user;
 }
 
+export function verifyMockPassword(userId: string, password: string) {
+  return usersById.get(userId)?.password === password;
+}
+
+export function updateMockPassword(userId: string, password: string) {
+  const record = usersById.get(userId);
+  if (!record) return;
+
+  record.password = password;
+  for (const [token, session] of sessions) {
+    if (session.userId === userId) sessions.delete(token);
+  }
+}
+
 export function updateMockDisplayName(userId: string, displayName: string): User | undefined {
   const record = usersById.get(userId);
   if (!record) return undefined;
 
   record.user = { ...record.user, displayName };
+  return record.user;
+}
+
+export function updateMockPersonalization(userId: string, changes: ProfilePersonalization): User | undefined {
+  const record = usersById.get(userId);
+  if (!record) return undefined;
+
+  record.user = {
+    ...record.user,
+    displayName: changes.displayName,
+    preferredName: changes.preferredName || undefined,
+    avatarDataUrl: changes.avatarDataUrl ?? undefined,
+  };
+  return record.user;
+}
+
+export function updateMockProfileDetails(userId: string, changes: UserProfileDetails, email?: string): User | undefined {
+  const record = usersById.get(userId);
+  if (!record || (email && email !== record.user.email && usersByEmail.has(email))) return undefined;
+
+  const previousEmail = record.user.email;
+  record.user = { ...record.user, email: email ?? previousEmail, profileDetails: { ...record.user.profileDetails, ...changes } };
+  if (record.user.email !== previousEmail) {
+    usersByEmail.delete(previousEmail);
+    usersByEmail.set(record.user.email, record);
+  }
   return record.user;
 }

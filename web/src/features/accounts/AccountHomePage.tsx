@@ -209,7 +209,7 @@ export function AccountHomePage() {
     <section className="account-home">
       <header className="account-home-heading">
         <h1>Tổng quan</h1>
-        {session && <p className="page-description">Xin chào, {session.user.displayName}.</p>}
+        {session && <p className="page-description">Xin chào, {session.user.preferredName || session.user.displayName}.</p>}
       </header>
 
       {view.kind === 'loading' && (

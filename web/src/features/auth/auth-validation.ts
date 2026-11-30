@@ -5,6 +5,10 @@ export function normalizeLogin({ email, password }: LoginInput): LoginInput {
   return { email: normalizeEmail(email), password };
 }
 
-export function normalizeRegistration({ email, password, displayName }: RegisterInput): RegisterInput {
-  return { ...normalizeLogin({ email, password }), displayName: normalizeDisplayName(displayName) };
+export function normalizeRegistration({ email, password, displayName, profileDetails }: RegisterInput): RegisterInput {
+  return {
+    ...normalizeLogin({ email, password }),
+    displayName: normalizeDisplayName(displayName),
+    ...(profileDetails && { profileDetails }),
+  };
 }

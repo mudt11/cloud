@@ -1,4 +1,5 @@
-import type { ApiErrorDetail, ApiErrorEnvelope, ApiRequest, ApiSuccess } from '../api/contracts';
+import { avatarMaxBytes, editableProfileLimits, preferredNameMaxLength, profileDetailLimits, profileUpdateLimits, requiresProfileVerification } from '../api/contracts';
+import type { AccountInformationUpdate, ApiErrorDetail, ApiErrorEnvelope, ApiRequest, ApiSuccess, UserProfileDetails } from '../api/contracts';
 import {
   normalizeDisplayName,
   normalizeEmail,
@@ -11,7 +12,13 @@ import {
   registerMockUser,
   signInMockUser,
   updateMockDisplayName,
+  updateMockPassword,
+  updateMockPersonalization,
+  updateMockProfileDetails,
+  verifyMockPassword,
 } from './mock-user';
+import { normalizeAccountInformationField, validateAccountInformationField } from '../../features/auth/registration-validation';
+import type { AccountInformationField } from '../../features/auth/registration-validation';
 import { accountNumberPattern } from '../../features/transfers/transfer-validation';
 import { findMockAccountByNumber, getMockAccount, openMockAccount } from './mock-account';
 import { listMockNotifications, markMockNotificationRead } from './mock-notification';
@@ -29,6 +36,7 @@ const windowLength = 60_000;
 const loginFields = ['email', 'password'] as const;
 const registerFields = ['displayName', ...loginFields] as const;
 const profileFields = ['displayName'] as const;
+const accountInformationFields = ['email', 'identityNumber', 'currentPassword', 'profileDetails'];
 
 function rateDelay(key: string, limit: number, count = true) {
   const now = Date.now();
@@ -45,6 +53,7 @@ function validBody<T extends UserField>(
   body: unknown,
   fields: readonly T[],
   operation: UserOperation,
+  additionalFields: readonly string[] = [],
 ): { values: Record<T, string> } | { details: ApiErrorDetail[] } {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     return { details: [{ field: 'body', code: 'INVALID_FORMAT', message: 'Nội dung phải là một đối tượng JSON.' }] };
@@ -52,7 +61,7 @@ function validBody<T extends UserField>(
 
   const input = body as Record<string, unknown>;
   const details: ApiErrorDetail[] = Object.keys(input)
-    .filter((key) => !(fields as readonly string[]).includes(key))
+    .filter((key) => !(fields as readonly string[]).includes(key) && !additionalFields.includes(key))
     .map((key) => ({ field: key, code: 'UNKNOWN_FIELD', message: 'Trường này không được hỗ trợ.' }));
 
   const values = {} as Record<T, string>;
@@ -65,6 +74,47 @@ function validBody<T extends UserField>(
     else if (typeof value === 'string') values[field] = value;
   }
   return details.length ? { details } : { values };
+}
+
+function validProfileDetails<T extends keyof UserProfileDetails>(
+  body: unknown, limits: Record<T, number>,
+): { values: Partial<Record<T, string>> } | { details: ApiErrorDetail[] } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { details: [{ field: 'profileDetails', code: 'INVALID_FORMAT', message: 'Thông tin hồ sơ không hợp lệ.' }] };
+  }
+
+  const values: Partial<Record<T, string>> = {};
+  const details: ApiErrorDetail[] = [];
+  for (const [key, value] of Object.entries(body)) {
+    const field = key as T;
+    if (!Object.hasOwn(limits, field)) {
+      details.push({ field, code: 'UNKNOWN_FIELD', message: 'Trường này không được hỗ trợ.' });
+      continue;
+    }
+    if (typeof value !== 'string') {
+      details.push({ field, code: 'INVALID_FORMAT', message: 'Vui lòng nhập giá trị hợp lệ.' });
+      continue;
+    }
+    const editField = Object.hasOwn(profileUpdateLimits, field) ? field as AccountInformationField : undefined;
+    const normalized = editField ? normalizeAccountInformationField(editField, value) : value.trim();
+    const message = normalized.length > limits[field] || (field === 'identityLastFour' && !/^\d{4}$/.test(normalized))
+      ? 'Vui lòng nhập giá trị hợp lệ.'
+      : editField ? validateAccountInformationField(editField, normalized) : undefined;
+    if (message) details.push({ field, code: 'INVALID_FORMAT', message });
+    else values[field] = normalized;
+  }
+  return details.length ? { details } : { values };
+}
+
+function validAvatar(value: string) {
+  if (value.length > Math.ceil(avatarMaxBytes / 3) * 4 + 32
+    || !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return false;
+
+  try {
+    return atob(value.slice(value.indexOf(',') + 1)).length <= avatarMaxBytes;
+  } catch {
+    return false;
+  }
 }
 
 export async function mockTransport(request: ApiRequest): Promise<Response> {
@@ -93,17 +143,37 @@ export async function mockTransport(request: ApiRequest): Promise<Response> {
     return error(401, 'UNAUTHENTICATED', 'Phiên đăng nhập đã hết hạn.');
   }
 
+  function verifyCurrentPassword(userId: string, password: unknown) {
+    const failureKey = 'reauth:' + userId;
+    const delay = rateDelay(failureKey, 5, false);
+    if (delay) return limited(delay);
+
+    const message = typeof password === 'string' ? validateUserField('password', password, 'login') : 'Nhập mật khẩu hiện tại.';
+    if (message) {
+      return error(400, 'VALIDATION_ERROR', message, [{ field: 'currentPassword', code: 'INVALID_FORMAT', message }]);
+    }
+    if (typeof password === 'string' && verifyMockPassword(userId, password)) return undefined;
+
+    rateDelay(failureKey, 5);
+    const incorrect = 'Mật khẩu hiện tại không đúng.';
+    return error(400, 'INCORRECT_PASSWORD', incorrect, [{ field: 'currentPassword', code: 'INCORRECT_PASSWORD', message: incorrect }]);
+  }
+
   const url = new URL(request.path, 'https://minibank.mock');
 
   if (request.method === 'POST' && request.path === '/api/v1/auth/register') {
     const delay = rateDelay('register', 10);
     if (delay) return limited(delay);
 
-    const body = validBody(request.body, registerFields, 'register');
+    const body = validBody(request.body, registerFields, 'register', ['profileDetails']);
     if ('details' in body) return error(400, 'VALIDATION_ERROR', 'Dữ liệu yêu cầu không hợp lệ.', body.details);
 
     const { email, password, displayName } = body.values;
-    const user = registerMockUser(normalizeEmail(email), password, normalizeDisplayName(displayName));
+    const { profileDetails } = request.body as { profileDetails?: unknown };
+    const profile = profileDetails === undefined ? undefined : validProfileDetails(profileDetails, profileDetailLimits);
+    if (profile && 'details' in profile) return error(400, 'VALIDATION_ERROR', 'Dữ liệu yêu cầu không hợp lệ.', profile.details);
+
+    const user = registerMockUser(normalizeEmail(email), password, normalizeDisplayName(displayName), profile?.values);
     return user
       ? success(user, 201)
       : error(409, 'EMAIL_ALREADY_EXISTS', 'Email này đã được đăng ký.');
@@ -128,6 +198,103 @@ export async function mockTransport(request: ApiRequest): Promise<Response> {
     return error(401, 'INVALID_CREDENTIALS', 'Email hoặc mật khẩu không đúng.');
   }
 
+  if (request.method === 'PATCH' && request.path === '/api/v1/users/me/password') {
+    const session = getMockSession(request.headers.get('Authorization'));
+    if (!session) return unauthenticated();
+
+    const input = request.body;
+    if (!input || typeof input !== 'object' || Array.isArray(input)
+      || Object.keys(input).some((key) => key !== 'currentPassword' && key !== 'newPassword')) {
+      return error(400, 'VALIDATION_ERROR', 'Dữ liệu đổi mật khẩu không hợp lệ.');
+    }
+    const { currentPassword, newPassword } = input as Record<string, unknown>;
+    const invalidPassword = typeof newPassword === 'string' ? validateUserField('password', newPassword, 'register') : 'Nhập mật khẩu mới.';
+    const message = invalidPassword ?? (newPassword === currentPassword ? 'Mật khẩu mới phải khác mật khẩu hiện tại.' : undefined);
+    if (message || typeof newPassword !== 'string') {
+      return error(400, 'VALIDATION_ERROR', 'Mật khẩu mới không hợp lệ.', [
+        { field: 'newPassword', code: 'INVALID_FORMAT', message: message ?? 'Nhập mật khẩu mới.' },
+      ]);
+    }
+
+    const failure = verifyCurrentPassword(session.userId, currentPassword);
+    if (failure) return failure;
+    updateMockPassword(session.userId, newPassword);
+    return success({ updated: true });
+  }
+
+  if (request.method === 'PATCH' && request.path === '/api/v1/users/me/personalization') {
+    const session = getMockSession(request.headers.get('Authorization'));
+    if (!session) return unauthenticated();
+
+    const body = validBody(request.body, profileFields, 'profile', ['preferredName', 'avatarDataUrl']);
+    if ('details' in body) return error(400, 'VALIDATION_ERROR', 'Hồ sơ cá nhân không hợp lệ.', body.details);
+    const { preferredName, avatarDataUrl } = request.body as Record<string, unknown>;
+    const name = typeof preferredName === 'string' ? normalizeDisplayName(preferredName) : undefined;
+    if (name === undefined || Array.from(name).length > preferredNameMaxLength) {
+      return error(400, 'VALIDATION_ERROR', 'Tên gọi ưu tiên không hợp lệ.', [
+        { field: 'preferredName', code: 'INVALID_FORMAT', message: 'Tên gọi ưu tiên tối đa 60 ký tự.' },
+      ]);
+    }
+    if (avatarDataUrl !== null && (typeof avatarDataUrl !== 'string' || !validAvatar(avatarDataUrl))) {
+      return error(400, 'VALIDATION_ERROR', 'Ảnh đại diện không hợp lệ.', [
+        { field: 'avatarDataUrl', code: 'INVALID_FORMAT', message: 'Chọn ảnh JPG, PNG hoặc WebP tối đa 512 KB.' },
+      ]);
+    }
+
+    return success(updateMockPersonalization(session.userId, {
+      displayName: normalizeDisplayName(body.values.displayName), preferredName: name, avatarDataUrl,
+    }));
+  }
+
+  if (request.method === 'PATCH' && request.path === '/api/v1/users/me/account-information') {
+    const session = getMockSession(request.headers.get('Authorization'));
+    if (!session) return unauthenticated();
+
+    const input = request.body;
+    if (!input || typeof input !== 'object' || Array.isArray(input)
+      || Object.keys(input).some((key) => !accountInformationFields.includes(key))) {
+      return error(400, 'VALIDATION_ERROR', 'Yêu cầu cập nhật thông tin không hợp lệ.');
+    }
+
+    const { email, identityNumber, currentPassword, profileDetails } = input as Record<string, unknown>;
+    const changes: AccountInformationUpdate = {};
+    const details: ApiErrorDetail[] = [];
+    for (const [field, value] of [['email', email], ['identityNumber', identityNumber]] as const) {
+      if (value === undefined) continue;
+      if (typeof value !== 'string') {
+        details.push({ field, code: 'INVALID_FORMAT', message: 'Vui lòng nhập giá trị hợp lệ.' });
+        continue;
+      }
+      const normalized = normalizeAccountInformationField(field, value);
+      const message = validateAccountInformationField(field, normalized);
+      if (message) details.push({ field, code: 'INVALID_FORMAT', message });
+      else changes[field] = normalized;
+    }
+    if (profileDetails !== undefined) {
+      const profile = validProfileDetails(profileDetails, profileUpdateLimits);
+      if ('details' in profile) details.push(...profile.details);
+      else changes.profileDetails = profile.values;
+    }
+    if (details.length) return error(400, 'VALIDATION_ERROR', 'Thông tin cập nhật không hợp lệ.', details);
+    if (!changes.email && !changes.identityNumber && !Object.keys(changes.profileDetails ?? {}).length) {
+      return error(400, 'VALIDATION_ERROR', 'Chưa có thông tin thay đổi.');
+    }
+
+    if (requiresProfileVerification(changes)) {
+      const failure = verifyCurrentPassword(session.userId, currentPassword);
+      if (failure) return failure;
+    }
+
+    const updated = updateMockProfileDetails(session.userId, {
+      ...changes.profileDetails,
+      ...(changes.identityNumber && { identityLastFour: changes.identityNumber.slice(-4) }),
+    }, changes.email);
+    if (updated) return success(updated);
+
+    const message = 'Email này đã được đăng ký.';
+    return error(409, 'EMAIL_ALREADY_EXISTS', message, [{ field: 'email', code: 'EMAIL_ALREADY_EXISTS', message }]);
+  }
+
   if (request.path === '/api/v1/users/me') {
     const session = getMockSession(request.headers.get('Authorization'));
     if (!session) return unauthenticated();
@@ -137,6 +304,15 @@ export async function mockTransport(request: ApiRequest): Promise<Response> {
     if (request.method === 'GET') return success(user);
 
     if (request.method === 'PATCH') {
+      const input = request.body;
+      if (input && typeof input === 'object' && Object.hasOwn(input, 'profileDetails') && 'profileDetails' in input) {
+        const profile = validProfileDetails(input.profileDetails, editableProfileLimits);
+        if (Object.keys(input).length !== 1 || 'details' in profile) {
+          return error(400, 'VALIDATION_ERROR', 'Dữ liệu yêu cầu không hợp lệ.', 'details' in profile ? profile.details : []);
+        }
+        return success(updateMockProfileDetails(user.id, profile.values));
+      }
+
       const body = validBody(request.body, profileFields, 'profile');
       if ('details' in body) return error(400, 'VALIDATION_ERROR', 'Dữ liệu yêu cầu không hợp lệ.', body.details);
 

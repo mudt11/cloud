@@ -1,4 +1,5 @@
-import { Check, CircleAlert, Clock, LoaderCircle } from 'lucide-react';
+import { BookmarkCheck, BookmarkPlus, Check, CircleAlert, Clock, LoaderCircle } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { formatVnd } from '../../shared/format/format-vnd';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
@@ -11,6 +12,8 @@ interface TransferResultProps {
   checking: boolean;
   automaticCheckEnded: boolean;
   problem?: string;
+  recipientSaved: boolean;
+  onSaveRecipient: () => boolean;
   onRetry: () => void;
   onCheck: () => void;
   onNewTransfer: () => void;
@@ -23,8 +26,9 @@ const rejectedMessages: Record<string, string> = {
 };
 
 export function TransferResult({
-  intent, sending, retrySeconds, checking, automaticCheckEnded, problem, onRetry, onCheck, onNewTransfer,
+  intent, sending, retrySeconds, checking, automaticCheckEnded, problem, recipientSaved, onSaveRecipient, onRetry, onCheck, onNewTransfer,
 }: TransferResultProps) {
+  const [saveRecipientError, setSaveRecipientError] = useState(false);
   const transfer = intent.transfer;
   const status = transfer?.status;
   const finished = status === 'SUCCEEDED' || status === 'REJECTED';
@@ -50,6 +54,7 @@ export function TransferResult({
     : { title: 'Chưa xác định kết quả', tone: 'pending', caption: 'Kiểm tra lại yêu cầu đã gửi để tìm kết quả.' };
 
   const retryLabel = retrySeconds ? 'Thử lại sau ' + retrySeconds + ' giây' : undefined;
+  const SaveIcon = recipientSaved ? BookmarkCheck : BookmarkPlus;
 
   return (
     <section className="transfer-card transfer-result">
@@ -69,9 +74,21 @@ export function TransferResult({
       </dl>
 
       {problem && <RequestNotice tone="error">{problem}</RequestNotice>}
+      {saveRecipientError && <RequestNotice tone="error">Không lưu được người nhận trên trình duyệt này.</RequestNotice>}
       {finished ? (
         <div className="transfer-actions">
           <Link className="secondary-button" to="/tong-quan">Về Tổng quan</Link>
+          {status === 'SUCCEEDED' && (
+            <button
+              className="secondary-button transfer-save-recipient"
+              type="button"
+              aria-disabled={recipientSaved || undefined}
+              onClick={() => { if (!recipientSaved) setSaveRecipientError(!onSaveRecipient()); }}
+            >
+              <SaveIcon size={18} aria-hidden="true" />
+              <span aria-live="polite">{recipientSaved ? 'Đã lưu người nhận' : 'Lưu người nhận'}</span>
+            </button>
+          )}
           <button type="button" className="primary-link" onClick={onNewTransfer}>Chuyển tiền mới</button>
         </div>
       ) : status === 'PENDING' ? (

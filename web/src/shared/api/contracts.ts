@@ -1,11 +1,69 @@
 export type UserRole = 'CUSTOMER' | 'ADMIN';
 
+export const avatarFileTypes = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const avatarMaxBytes = 512 * 1024;
+export const preferredNameMaxLength = 60;
+
+export interface ProfilePersonalization {
+  displayName: string;
+  preferredName: string;
+  avatarDataUrl: string | null;
+}
+
+export const editableProfileLimits = {
+  contactAddress: 240,
+  occupation: 100,
+  jobTitle: 100,
+  province: 100,
+  ward: 100,
+  address: 240,
+  residencyStatus: 24,
+  currentProvince: 100,
+  currentWard: 100,
+  currentAddress: 240,
+  taxCode: 32,
+} as const;
+
+export const verifiedProfileLimits = {
+  fullName: 100,
+  phoneNumber: 12,
+  dateOfBirth: 10,
+  gender: 24,
+  nationality: 100,
+} as const;
+
+export const profileUpdateLimits = { ...editableProfileLimits, ...verifiedProfileLimits } as const;
+
+export const profileDetailLimits = {
+  ...profileUpdateLimits,
+  identityLastFour: 4,
+  referralCode: 100,
+} as const;
+
+export type EditableProfileDetails = Partial<Record<keyof typeof editableProfileLimits, string>>;
+export type UserProfileDetails = Partial<Record<keyof typeof profileDetailLimits, string>>;
+
+export interface AccountInformationUpdate {
+  email?: string;
+  identityNumber?: string;
+  currentPassword?: string;
+  profileDetails?: Partial<Record<keyof typeof profileUpdateLimits, string>>;
+}
+
+export function requiresProfileVerification({ email, identityNumber, profileDetails }: AccountInformationUpdate) {
+  return email !== undefined || identityNumber !== undefined
+    || Object.keys(profileDetails ?? {}).some((field) => Object.hasOwn(verifiedProfileLimits, field));
+}
+
 export interface User {
   id: string;
   email: string;
   displayName: string;
   role: UserRole;
   createdAt: string;
+  preferredName?: string;
+  avatarDataUrl?: string;
+  profileDetails?: UserProfileDetails;
 }
 
 export interface Account {
@@ -103,6 +161,7 @@ export interface LoginInput {
 
 export interface RegisterInput extends LoginInput {
   displayName: string;
+  profileDetails?: UserProfileDetails;
 }
 
 export interface LoginData {
