@@ -1,7 +1,7 @@
-import { ArrowRightLeft, Bell, ChartNoAxesColumn, History, Landmark, LayoutGrid, LogOut, Settings, ShieldCheck } from 'lucide-react';
+import { ArrowRightLeft, Bell, ChartNoAxesColumn, History, Landmark, LayoutGrid, LogOut, Settings } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
-import { notificationsPath, useNotificationInbox } from '../../features/notifications/NotificationInboxProvider';
+import { adminNotificationsPath, notificationsPath, useNotificationInbox } from '../../features/notifications/NotificationInboxProvider';
 import { readAppearancePreference } from '../../features/settings/AppearanceSettings';
 import type { AppearancePreferences } from '../../features/settings/AppearanceSettings';
 import { SettingsPage, settingsQueryKey } from '../../features/settings/SettingsPage';
@@ -9,14 +9,14 @@ import { useSession } from '../../shared/session/SessionProvider';
 
 type WorkspaceKind = 'customer' | 'admin';
 
-function NotificationBell({ showUnreadCount }: { showUnreadCount: boolean }) {
+function NotificationBell({ showUnreadCount, to }: { showUnreadCount: boolean; to: string }) {
   const { unreadCount } = useNotificationInbox();
   const count = showUnreadCount ? unreadCount : undefined;
   const visibleCount = count && count > 99 ? '99+' : count;
   const label = count ? `Thông báo, ${count} chưa đọc` : 'Thông báo';
 
   return (
-    <NavLink to={notificationsPath} className="notification-bell" aria-label={label} title={label}>
+    <NavLink to={to} className="notification-bell" aria-label={label} title={label}>
       <Bell size={20} aria-hidden="true" />
       {!!count && <span className="notification-bell-count" aria-hidden="true">{visibleCount}</span>}
     </NavLink>
@@ -38,10 +38,11 @@ export function WorkspaceLayout({ kind }: { kind: WorkspaceKind }) {
     }
   });
   const isAdmin = kind === 'admin';
-  const home = isAdmin ? '/quan-tri' : '/tong-quan';
+  const home = isAdmin ? '/quan-tri/tai-khoan' : '/tong-quan';
   const selectedTab = new URLSearchParams(location.search).get(settingsQueryKey);
   const workspaceTitle = isAdmin ? 'Không gian quản trị' : 'Ngân hàng cá nhân';
-  const WorkspaceIcon = isAdmin ? ShieldCheck : LayoutGrid;
+  const inboxPath = isAdmin ? adminNotificationsPath : notificationsPath;
+  const WorkspaceIcon = isAdmin ? Landmark : LayoutGrid;
 
   function settingsLocation(tab: string | null) {
     const params = new URLSearchParams(location.search);
@@ -102,30 +103,28 @@ export function WorkspaceLayout({ kind }: { kind: WorkspaceKind }) {
           <span>MiniBank</span>
         </NavLink>
         <nav aria-label="Điều hướng chính" className="workspace-nav">
-          <NavLink to={home} end>
+          <NavLink to={home} end={!isAdmin}>
             <WorkspaceIcon aria-hidden="true" size={19} />
-            <span>{isAdmin ? 'Quản trị' : 'Tổng quan'}</span>
+            <span>{isAdmin ? 'Quản lý tài khoản' : 'Tổng quan'}</span>
           </NavLink>
           {!isAdmin && (
-            <>
-              <NavLink to="/chuyen-tien">
-                <ArrowRightLeft aria-hidden="true" size={19} />
-                <span>Chuyển tiền</span>
-              </NavLink>
-              <NavLink to="/lich-su-giao-dich">
-                <History aria-hidden="true" size={19} />
-                <span>Lịch sử giao dịch</span>
-              </NavLink>
-              <NavLink to="/bao-cao-giao-dich">
-                <ChartNoAxesColumn aria-hidden="true" size={19} />
-                <span>Báo cáo giao dịch</span>
-              </NavLink>
-              <NavLink to={notificationsPath}>
-                <Bell aria-hidden="true" size={19} />
-                <span>Thông báo</span>
-              </NavLink>
-            </>
+            <NavLink to="/chuyen-tien">
+              <ArrowRightLeft aria-hidden="true" size={19} />
+              <span>Chuyển tiền</span>
+            </NavLink>
           )}
+          <NavLink to={isAdmin ? '/quan-tri/giao-dich' : '/lich-su-giao-dich'}>
+            <History aria-hidden="true" size={19} />
+            <span>{isAdmin ? 'Quản lý giao dịch' : 'Lịch sử giao dịch'}</span>
+          </NavLink>
+          <NavLink to={isAdmin ? '/quan-tri/bao-cao' : '/bao-cao-giao-dich'}>
+            <ChartNoAxesColumn aria-hidden="true" size={19} />
+            <span>{isAdmin ? 'Báo cáo hệ thống' : 'Báo cáo giao dịch'}</span>
+          </NavLink>
+          <NavLink to={inboxPath}>
+            <Bell aria-hidden="true" size={19} />
+            <span>Thông báo</span>
+          </NavLink>
           <Link {...settingsLink}>
             <Settings aria-hidden="true" size={19} />
             <span>Cài đặt</span>
@@ -142,7 +141,7 @@ export function WorkspaceLayout({ kind }: { kind: WorkspaceKind }) {
           <p>{workspaceTitle}</p>
           <div className="workspace-topbar-actions">
             <span className="simulation-label">Môi trường mô phỏng</span>
-            {!isAdmin && <NotificationBell showUnreadCount={showUnreadCount} />}
+            <NotificationBell to={inboxPath} showUnreadCount={showUnreadCount} />
             {session && (
               <Link {...settingsLink} className="workspace-identity">
                 <span className="workspace-avatar" aria-hidden="true">

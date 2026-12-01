@@ -395,6 +395,10 @@
   gap: 0.35rem;
 }
 
+@container (width > 29rem) {
+  .report-metrics--system { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @container (width <= 43rem) {
   .report-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));

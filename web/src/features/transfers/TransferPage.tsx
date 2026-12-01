@@ -258,6 +258,7 @@ export function TransferPage() {
           ) : (
             <TransferForm
               source={source.account}
+              senderName={session.user.displayName}
               accessToken={accessToken}
               previous={review}
               savedRecipients={savedRecipients}

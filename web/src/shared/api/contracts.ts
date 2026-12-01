@@ -80,6 +80,21 @@ export interface Account {
 
 export type RecipientLookup = Pick<Account, 'accountNumber' | 'accountName' | 'currency'>;
 
+export interface AccountListQuery {
+  accountNumber?: string;
+  userId?: string;
+  status?: Account['status'];
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AccountStatusChange {
+  status: Account['status'];
+  reason: string;
+}
+
+export const uuidInputPattern = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
+
 export interface TransferInput {
   fromAccountId: string;
   toAccountNumber: string;

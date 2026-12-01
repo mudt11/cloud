@@ -8,6 +8,7 @@ import { useSession } from '../../shared/session/SessionProvider';
 import { listNotifications, markNotificationRead } from './notification-api';
 
 export const notificationsPath = '/thong-bao';
+export const adminNotificationsPath = '/quan-tri/thong-bao';
 const refreshIntervalMs = 20_000;
 
 interface InboxQuery {
@@ -39,7 +40,7 @@ const InboxContext = createContext<NotificationInbox | null>(null);
 
 export function NotificationInboxProvider({ children }: { children: ReactNode }) {
   const { session } = useSession();
-  const inInbox = useMatch(notificationsPath) !== null;
+  const inInbox = useMatch(session?.user.role === 'ADMIN' ? adminNotificationsPath : notificationsPath) !== null;
   const accessToken = session?.accessToken;
   const [query, setQuery] = useState<InboxQuery>({ page: 1, unreadOnly: false });
   const [result, setResult] = useState<InboxResult>();
