@@ -15,6 +15,7 @@ import { RequestIdInterceptor } from '../src/common/interceptors/request-id.inte
 import { GlobalExceptionFilter } from '../src/common/filters/global-exception.filter';
 import { createGlobalValidationPipe } from '../src/common/pipes/validation.pipe';
 import { contentTypeJsonMiddleware } from '../src/common/middleware/content-type.middleware';
+import { methodNotAllowedMiddleware } from '../src/common/middleware/method-not-allowed.middleware';
 import { ResourceNotFoundException } from '../src/common/exceptions/app.exception';
 
 @Module({})
@@ -100,6 +101,7 @@ describe('Notification Service Full HTTP Integration Tests (C02–C05, N01–N02
       .compile();
 
     app = moduleFixture.createNestApplication({ bodyParser: false });
+    app.use(methodNotAllowedMiddleware);
     app.use(contentTypeJsonMiddleware);
     app.use(json({ limit: '16kb' }));
     app.use(urlencoded({ extended: true, limit: '16kb' }));
@@ -223,6 +225,27 @@ describe('Notification Service Full HTTP Integration Tests (C02–C05, N01–N02
 
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
       expect(res.body.error.details[0].code).toBe('INVALID_FORMAT');
+    });
+
+    it('400 VALIDATION_ERROR when N02 body is JSON array [] instead of {}', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/api/v1/notifications/${NOTIF_ID}/read`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send([])
+        .expect(400);
+
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('405 METHOD_NOT_ALLOWED with Allow header on unsupported method (C02)', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/notifications')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({})
+        .expect(405);
+
+      expect(res.body.error.code).toBe('METHOD_NOT_ALLOWED');
+      expect(res.headers['allow']).toBe('GET');
     });
   });
 });

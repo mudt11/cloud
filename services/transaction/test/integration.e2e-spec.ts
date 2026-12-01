@@ -18,6 +18,7 @@ import { RequestIdInterceptor } from '../src/common/interceptors/request-id.inte
 import { GlobalExceptionFilter } from '../src/common/filters/global-exception.filter';
 import { createGlobalValidationPipe } from '../src/common/pipes/validation.pipe';
 import { contentTypeJsonMiddleware } from '../src/common/middleware/content-type.middleware';
+import { methodNotAllowedMiddleware } from '../src/common/middleware/method-not-allowed.middleware';
 import {
   ExportTooLargeException,
   ResourceNotFoundException,
@@ -132,6 +133,7 @@ describe('Transaction Service Full HTTP Integration Tests (C02–C05, T01–T05)
       .compile();
 
     app = moduleFixture.createNestApplication({ bodyParser: false });
+    app.use(methodNotAllowedMiddleware);
     app.use(contentTypeJsonMiddleware);
     app.use(json({ limit: '16kb' }));
     app.use(urlencoded({ extended: true, limit: '16kb' }));
@@ -198,6 +200,16 @@ describe('Transaction Service Full HTTP Integration Tests (C02–C05, T01–T05)
         .expect(403);
 
       expect(res.body.error.code).toBe('FORBIDDEN');
+    });
+
+    it('405 METHOD_NOT_ALLOWED with Allow header on unsupported HTTP method (C02)', async () => {
+      const res = await request(app.getHttpServer())
+        .delete('/api/v1/transfers')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .expect(405);
+
+      expect(res.body.error.code).toBe('METHOD_NOT_ALLOWED');
+      expect(res.headers['allow']).toBe('GET, POST');
     });
   });
 

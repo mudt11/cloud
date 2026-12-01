@@ -20,6 +20,8 @@
     "migrate:prod": "node dist/database/migrate.js",
     "reconcile": "ts-node src/transfers/reconcile.cli.ts",
     "reconcile:prod": "node dist/transfers/reconcile.cli.js",
+    "verify:contracts": "node scripts/verify-contracts.mjs",
+    "test:load": "node scripts/load-test-tc22.mjs",
     "lint": "oxlint --type-aware src/ test/",
     "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js",
     "test:watch": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --watch",

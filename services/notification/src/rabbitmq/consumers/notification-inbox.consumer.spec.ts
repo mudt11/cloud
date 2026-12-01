@@ -104,6 +104,13 @@ describe('NotificationInboxConsumer (E01/E02)', () => {
       amount: '100000',
       type: 'TRANSFER_SUCCEEDED',
     });
+    // Khớp regex trích xuất số tài khoản 10 chữ số ở cuối message của FE NotificationsPage.tsx
+    expect(insertedNotifications[0].message).toMatch(
+      /tài khoản\s+([0-9]{10})$/iu,
+    );
+    expect(insertedNotifications[1].message).toMatch(
+      /tài khoản\s+([0-9]{10})$/iu,
+    );
   });
 
   it('should skip duplicate eventId already recorded in consumer_inbox', async () => {
