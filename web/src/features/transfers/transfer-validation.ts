@@ -55,3 +55,9 @@ export function normalizeTransferAmount(input: string) {
 export function normalizeTransferDescription(value: string) {
   return value.normalize('NFC').trim();
 }
+
+export function defaultTransferDescription(displayName: string) {
+  const name = displayName.normalize('NFD').replace(/\p{M}/gu, '')
+    .replaceAll('đ', 'd').replaceAll('Đ', 'D').trim();
+  return name ? `${name} chuyen tien` : 'chuyen tien';
+}

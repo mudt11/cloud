@@ -4,8 +4,9 @@ import {
   normalizeTransferAmount,
   normalizeTransferDescription,
 } from '../../features/transfers/transfer-validation';
-import { applyMockTransfer, findMockAccountByNumber, getMockAccount } from './mock-account';
+import { applyMockTransfer, findMockAccountById, findMockAccountByNumber, getMockAccount } from './mock-account';
 import { recordMockTransferNotifications } from './mock-notification';
+import { mockTransferState, saveMockTransferState } from './mock-transfer-storage';
 
 export const mockTransferIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -21,24 +22,19 @@ const dayMs = 86_400_000;
 const vietnamOffsetMs = 7 * 3_600_000;
 const exportMaxRows = 10_000;
 const exportHeader = 'transferId,committedAt,fromAccountNumber,toAccountNumber,direction,amount,currency,description';
-
-interface StoredIntent {
-  bodyFingerprint: string;
-  transferId: string;
-}
+const settlementDelayMs = 1_100;
 
 type TransferMockError = { status: number; code: string; message: string; details?: ApiErrorDetail[] };
 type TransferMockResult = { transfer: Transfer; replayed: boolean } | TransferMockError;
 type TransferListMockResult = Omit<PaginatedResponse<Transfer>, 'requestId'> | TransferMockError;
-type AccountReportContext = {
-  accountId: string;
+type ReportContext = {
+  accountId: string | null;
   fromDate: string;
   toDate: string;
   dateRange: { startUtc: number; endUtcExclusive: number };
 };
 
-const transfersById = new Map<string, Transfer>();
-const intentsByKey = new Map<string, StoredIntent>();
+const { transfers: transfersById, intents: intentsByKey } = mockTransferState;
 
 function validatedBody(input: unknown) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
@@ -155,7 +151,7 @@ export function listMockTransfers(params: URLSearchParams, userId: string, allow
     return invalidQuery('query.accountId', 'REQUIRED', 'Cần mã tài khoản khi lọc theo chiều tiền.');
   }
   const ownAccountId = getMockAccount(userId)?.id;
-  if (accountId && !allowAdmin && accountId !== ownAccountId) {
+  if (accountId && (allowAdmin ? !findMockAccountById(accountId) : accountId !== ownAccountId)) {
     return { status: 404, code: 'ACCOUNT_NOT_FOUND', message: 'Không tìm thấy tài khoản.' };
   }
 
@@ -182,14 +178,14 @@ export function listMockTransfers(params: URLSearchParams, userId: string, allow
   };
 }
 
-function resolveMockAccountReport(params: URLSearchParams, userId: string): AccountReportContext | TransferMockError {
+function resolveMockReport(params: URLSearchParams, userId: string, admin: boolean): ReportContext | TransferMockError {
   const fromDate = params.get('fromDate');
   const toDate = params.get('toDate');
   if (!fromDate) return invalidQuery('fromDate', 'REQUIRED', 'Chọn ngày bắt đầu.');
   if (!toDate) return invalidQuery('toDate', 'REQUIRED', 'Chọn ngày kết thúc.');
 
-  const scope = params.get('scope');
-  if (scope !== null && scope !== 'ACCOUNT' && scope !== 'SYSTEM') {
+  const scope = params.get('scope') ?? (admin ? 'SYSTEM' : 'ACCOUNT');
+  if (scope !== 'ACCOUNT' && scope !== 'SYSTEM') {
     return invalidQuery('scope', 'INVALID_VALUE', 'Phạm vi báo cáo không hợp lệ.');
   }
 
@@ -200,9 +196,14 @@ function resolveMockAccountReport(params: URLSearchParams, userId: string): Acco
 
   const dateRange = parseMockDateRange(fromDate, toDate);
   if ('code' in dateRange) return dateRange;
-  if (scope === 'SYSTEM') return { status: 403, code: 'FORBIDDEN', message: 'Báo cáo toàn hệ thống dành cho quản trị viên.' };
-
-  const account = getMockAccount(userId);
+  if (scope === 'SYSTEM') {
+    if (!admin) return { status: 403, code: 'FORBIDDEN', message: 'Báo cáo toàn hệ thống dành cho quản trị viên.' };
+    if (accountId !== undefined) return invalidQuery('accountId', 'INVALID_VALUE', 'Báo cáo hệ thống không nhận Account ID.');
+    if (params.has('direction')) return invalidQuery('direction', 'INVALID_VALUE', 'Báo cáo hệ thống không lọc theo chiều tiền.');
+    return { accountId: null, fromDate, toDate, dateRange };
+  }
+  if (admin && !accountId) return invalidQuery('accountId', 'REQUIRED', 'Chọn tài khoản để xem báo cáo.');
+  const account = admin && accountId ? findMockAccountById(accountId) : getMockAccount(userId);
   if (!account) return { status: 404, code: 'ACCOUNT_NOT_FOUND', message: 'Bạn chưa mở tài khoản VND.' };
   if (accountId !== undefined && accountId !== account.id) {
     return { status: 404, code: 'ACCOUNT_NOT_FOUND', message: 'Không tìm thấy tài khoản.' };
@@ -211,10 +212,10 @@ function resolveMockAccountReport(params: URLSearchParams, userId: string): Acco
   return { accountId: account.id, fromDate, toDate, dateRange };
 }
 
-function* accountReportTransfers({ accountId, dateRange }: AccountReportContext) {
+function* reportTransfers({ accountId, dateRange }: ReportContext) {
   for (const transfer of transfersById.values()) {
     if (transfer.status !== 'SUCCEEDED' || !transfer.committedAt) continue;
-    if (transfer.fromAccountId !== accountId && transfer.toAccountId !== accountId) continue;
+    if (accountId && transfer.fromAccountId !== accountId && transfer.toAccountId !== accountId) continue;
 
     const committedAt = Date.parse(transfer.committedAt);
     if (committedAt >= dateRange.startUtc && committedAt < dateRange.endUtcExclusive) {
@@ -223,10 +224,10 @@ function* accountReportTransfers({ accountId, dateRange }: AccountReportContext)
   }
 }
 
-export function getMockAccountReportSummary(params: URLSearchParams, userId: string): ReportSummary | TransferMockError {
+export function getMockReportSummary(params: URLSearchParams, userId: string, admin: boolean): ReportSummary | TransferMockError {
   const fieldError = validateQueryFields(params, reportFields);
   if (fieldError) return fieldError;
-  const report = resolveMockAccountReport(params, userId);
+  const report = resolveMockReport(params, userId, admin);
   if ('code' in report) return report;
 
   let transactionCount = 0;
@@ -234,9 +235,11 @@ export function getMockAccountReportSummary(params: URLSearchParams, userId: str
   let outgoingCount = 0;
   let totalIncoming = 0n;
   let totalOutgoing = 0n;
-  for (const { transfer } of accountReportTransfers(report)) {
+  let volume = 0n;
+  for (const { transfer } of reportTransfers(report)) {
     transactionCount += 1;
     const amount = BigInt(transfer.amount);
+    volume += amount;
     if (transfer.toAccountId === report.accountId) {
       incomingCount += 1;
       totalIncoming += amount;
@@ -247,21 +250,26 @@ export function getMockAccountReportSummary(params: URLSearchParams, userId: str
     }
   }
 
-  return {
-    scope: 'ACCOUNT',
-    accountId: report.accountId,
+  const common = {
     fromDate: report.fromDate,
     toDate: report.toDate,
     currency: 'VND',
     timeZone: 'Asia/Ho_Chi_Minh',
     transactionCount,
+    generatedAt: new Date().toISOString(),
+    consistency: 'EVENTUAL',
+  } as const;
+  if (report.accountId === null) {
+    return { ...common, scope: 'SYSTEM', accountId: null, incomingCount: null, outgoingCount: null,
+      totalIncoming: null, totalOutgoing: null, transferVolume: volume.toString() };
+  }
+  return {
+    ...common, scope: 'ACCOUNT', accountId: report.accountId,
     incomingCount,
     outgoingCount,
     totalIncoming: totalIncoming.toString(),
     totalOutgoing: totalOutgoing.toString(),
     transferVolume: null,
-    generatedAt: new Date().toISOString(),
-    consistency: 'EVENTUAL',
   };
 }
 
@@ -269,7 +277,7 @@ function quoteCsvCell(value: string) {
   return `"${value.replaceAll('"', '""')}"`;
 }
 
-export function exportMockAccountReport(params: URLSearchParams, userId: string): { filename: string; csv: string } | TransferMockError {
+export function exportMockReport(params: URLSearchParams, userId: string, admin: boolean): { filename: string; csv: string } | TransferMockError {
   const fieldError = validateQueryFields(params, exportFields);
   if (fieldError) return fieldError;
 
@@ -278,11 +286,11 @@ export function exportMockAccountReport(params: URLSearchParams, userId: string)
     return invalidQuery('direction', 'INVALID_VALUE', 'Chiều tiền không hợp lệ.');
   }
 
-  const report = resolveMockAccountReport(params, userId);
+  const report = resolveMockReport(params, userId, admin);
   if ('code' in report) return report;
 
   const rows: Array<{ transfer: Transfer; committedAt: string }> = [];
-  for (const row of accountReportTransfers(report)) {
+  for (const row of reportTransfers(report)) {
     if (direction === 'OUTGOING' && row.transfer.fromAccountId !== report.accountId) continue;
     if (direction === 'INCOMING' && row.transfer.toAccountId !== report.accountId) continue;
     if (rows.length === exportMaxRows) {
@@ -305,7 +313,7 @@ export function exportMockAccountReport(params: URLSearchParams, userId: string)
       committedAt,
       transfer.fromAccountNumber,
       transfer.toAccountNumber,
-      transfer.fromAccountId === report.accountId ? 'OUTGOING' : 'INCOMING',
+      report.accountId === null ? 'INTERNAL' : transfer.fromAccountId === report.accountId ? 'OUTGOING' : 'INCOMING',
       transfer.amount,
       transfer.currency,
       description,
@@ -316,6 +324,36 @@ export function exportMockAccountReport(params: URLSearchParams, userId: string)
     filename: `transactions-${report.fromDate}-${report.toDate}.csv`,
     csv: `\uFEFF${[exportHeader, ...lines].join('\r\n')}\r\n`,
   };
+}
+
+function settleMockTransfer(transfer: Transfer) {
+  if (transfersById.get(transfer.id)?.status !== 'PENDING') return;
+  const source = getMockAccount(transfer.requesterUserId);
+  const recipient = findMockAccountById(transfer.toAccountId);
+  const completion = new Date().toISOString();
+  const reasonCode = recipient && source?.id === transfer.fromAccountId
+    ? applyMockTransfer(source.userId, recipient.userId, transfer.amount, completion)
+    : 'ACCOUNT_NOT_FOUND';
+  const settled: Transfer = {
+    ...transfer,
+    status: reasonCode ? 'REJECTED' : 'SUCCEEDED',
+    reasonCode,
+    updatedAt: completion,
+    committedAt: reasonCode ? null : completion,
+  };
+  transfersById.set(transfer.id, settled);
+  saveMockTransferState();
+  if (recipient) recordMockTransferNotifications(settled, recipient.userId);
+}
+
+function scheduleMockSettlement(transfer: Transfer) {
+  const remaining = Date.parse(transfer.createdAt) + settlementDelayMs - Date.now();
+  if (remaining > 0) setTimeout(() => settleMockTransfer(transfer), remaining);
+  else settleMockTransfer(transfer);
+}
+
+for (const transfer of transfersById.values()) {
+  if (transfer.status === 'PENDING') scheduleMockSettlement(transfer);
 }
 
 export function createMockTransfer(userId: string, rawKey: string | null, input: unknown): TransferMockResult {
@@ -354,7 +392,6 @@ export function createMockTransfer(userId: string, rawKey: string | null, input:
     return { status: 400, code: 'SAME_ACCOUNT', message: 'Số tài khoản nhận phải khác tài khoản nguồn.' };
   }
 
-  const recipientUserId = recipient.userId;
   const createdAt = new Date().toISOString();
   const transfer: Transfer = {
     id: crypto.randomUUID(),
@@ -375,27 +412,12 @@ export function createMockTransfer(userId: string, rawKey: string | null, input:
   transfersById.set(transfer.id, transfer);
   intentsByKey.set(scopedKey, { bodyFingerprint, transferId: transfer.id });
 
-  function settle() {
-    if (transfersById.get(transfer.id)?.status !== 'PENDING') return;
-
-    const completion = new Date().toISOString();
-    const reasonCode = applyMockTransfer(userId, recipientUserId, transfer.amount, completion);
-    const settled: Transfer = {
-      ...transfer,
-      status: reasonCode ? 'REJECTED' : 'SUCCEEDED',
-      reasonCode,
-      updatedAt: completion,
-      committedAt: reasonCode ? null : completion,
-    };
-    transfersById.set(transfer.id, settled);
-    recordMockTransferNotifications(settled, recipientUserId);
-  }
-
   if (source.status !== 'ACTIVE' || recipient.status !== 'ACTIVE' || BigInt(source.balance) < BigInt(body.amount)) {
-    settle();
+    settleMockTransfer(transfer);
     return { transfer: transfersById.get(transfer.id) ?? transfer, replayed: false };
   }
 
-  setTimeout(settle, 1_100);
+  saveMockTransferState();
+  scheduleMockSettlement(transfer);
   return { transfer, replayed: false };
 }

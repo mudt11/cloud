@@ -20,12 +20,12 @@ import {
 import { normalizeAccountInformationField, validateAccountInformationField } from '../../features/auth/registration-validation';
 import type { AccountInformationField } from '../../features/auth/registration-validation';
 import { accountNumberPattern } from '../../features/transfers/transfer-validation';
-import { findMockAccountByNumber, getMockAccount, openMockAccount } from './mock-account';
+import { findMockAccountById, findMockAccountByNumber, getMockAccount, listMockAccounts, openMockAccount, setMockAccountStatus } from './mock-account';
 import { listMockNotifications, markMockNotificationRead } from './mock-notification';
 import {
   createMockTransfer,
-  exportMockAccountReport,
-  getMockAccountReportSummary,
+  exportMockReport,
+  getMockReportSummary,
   getMockTransfer,
   listMockTransfers,
   mockTransferIdPattern,
@@ -323,6 +323,40 @@ export async function mockTransport(request: ApiRequest): Promise<Response> {
     return error(405, 'METHOD_NOT_ALLOWED', 'Thao tác này không được hỗ trợ.');
   }
 
+  const adminAccount = /^\/api\/v1\/admin\/accounts(?:\/([^/]+)(\/status)?)?$/.exec(url.pathname);
+  if (adminAccount) {
+    const session = getMockSession(request.headers.get('Authorization'));
+    if (!session) return unauthenticated();
+    if (session.role !== 'ADMIN') return error(403, 'FORBIDDEN', 'Chức năng này dành cho quản trị viên.');
+    const [, rawId, statusPath] = adminAccount;
+    if (request.method !== (statusPath ? 'PATCH' : 'GET')) {
+      responseHeaders.set('Allow', statusPath ? 'PATCH' : 'GET');
+      return error(405, 'METHOD_NOT_ALLOWED', 'Phương thức không hợp lệ.');
+    }
+    if (!rawId) {
+      const result = listMockAccounts(url.searchParams);
+      if (result.error) return error(400, 'VALIDATION_ERROR', result.error);
+      return Response.json({ data: result.data, meta: result.meta, requestId }, { headers: responseHeaders });
+    }
+    if (!mockTransferIdPattern.test(rawId.toLowerCase()) || url.search) {
+      return error(400, 'VALIDATION_ERROR', 'Yêu cầu tra cứu tài khoản không hợp lệ.');
+    }
+    const account = findMockAccountById(rawId);
+    if (!account) return error(404, 'ACCOUNT_NOT_FOUND', 'Không tìm thấy tài khoản.');
+    if (!statusPath) return success(account);
+    const body = request.body;
+    if (!body || typeof body !== 'object' || !('reason' in body) || typeof body.reason !== 'string'
+        || !('status' in body) || (body.status !== 'ACTIVE' && body.status !== 'FROZEN')
+        || Object.keys(body).some((key) => key !== 'reason' && key !== 'status')) {
+      return error(400, 'VALIDATION_ERROR', 'Cần trạng thái và lý do hợp lệ.');
+    }
+    const reason = body.reason.normalize('NFC').trim();
+    if ([...reason].length < 5 || [...reason].length > 500) {
+      return error(400, 'VALIDATION_ERROR', 'Nhập lý do từ 5 đến 500 ký tự.');
+    }
+    return success(setMockAccountStatus(account, { status: body.status, reason }, session.userId, requestId));
+  }
+
   if (url.pathname === '/api/v1/accounts/lookup' && request.method === 'GET') {
     const session = getMockSession(request.headers.get('Authorization'));
     if (!session) return unauthenticated();
@@ -379,9 +413,8 @@ export async function mockTransport(request: ApiRequest): Promise<Response> {
   if (url.pathname === '/api/v1/reports/summary' && request.method === 'GET') {
     const session = getMockSession(request.headers.get('Authorization'));
     if (!session) return unauthenticated();
-    if (session.role !== 'CUSTOMER') return error(403, 'FORBIDDEN', 'Chức năng này dành cho khách hàng.');
 
-    const result = getMockAccountReportSummary(url.searchParams, session.userId);
+    const result = getMockReportSummary(url.searchParams, session.userId, session.role === 'ADMIN');
     if ('code' in result) return error(result.status, result.code, result.message, result.details);
     return success(result);
   }
@@ -389,12 +422,11 @@ export async function mockTransport(request: ApiRequest): Promise<Response> {
   if (url.pathname === '/api/v1/reports/export' && request.method === 'GET') {
     const session = getMockSession(request.headers.get('Authorization'));
     if (!session) return unauthenticated();
-    if (session.role !== 'CUSTOMER') return error(403, 'FORBIDDEN', 'Chức năng này dành cho khách hàng.');
 
     const delay = rateDelay('report-export:' + session.userId, 5);
     if (delay) return limited(delay);
 
-    const result = exportMockAccountReport(url.searchParams, session.userId);
+    const result = exportMockReport(url.searchParams, session.userId, session.role === 'ADMIN');
     if ('code' in result) return error(result.status, result.code, result.message, result.details);
 
     responseHeaders.set('Content-Type', 'text/csv; charset=utf-8');

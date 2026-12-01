@@ -1,4 +1,6 @@
 import { Link, Navigate, Outlet, Route, Routes, useSearchParams } from 'react-router';
+import { AdminAccountsPage } from '../../features/accounts/AdminAccountsPage';
+import { AdminAccountDetailPage } from '../../features/accounts/AdminAccountDetailPage';
 import { AccountHomePage } from '../../features/accounts/AccountHomePage';
 import { LoginPage } from '../../features/auth/LoginPage';
 import { RegisterPage } from '../../features/auth/RegisterPage';
@@ -42,13 +44,9 @@ function RequireRole({ role }: { role: UserRole }) {
   );
 }
 
-function WorkspacePreview({ title, description }: { title: string; description: string }) {
-  return (
-    <section>
-      <h1>{title}</h1>
-      <PageState variant="empty" title="Màn hình đang được chuẩn bị" description={description} />
-    </section>
-  );
+function AdminHome() {
+  const [params] = useSearchParams();
+  return <Navigate replace to={{ pathname: '/quan-tri/tai-khoan', search: params.toString() }} />;
 }
 
 function SettingsRedirect({ home }: { home: string }) {
@@ -96,16 +94,18 @@ export function AppRoutes() {
       </Route>
 
       <Route element={<RequireRole role="ADMIN" />}>
-        <Route path="quan-tri" element={<WorkspaceLayout kind="admin" />}>
-          <Route
-            index
-            element={<WorkspacePreview
-              title="Không gian quản trị"
-              description="Khu vực dành cho các chức năng quản lý tài khoản và giao dịch."
-            />}
-          />
-          <Route path="cai-dat" element={<SettingsRedirect home="/quan-tri" />} />
-          <Route path="ho-so" element={<SettingsRedirect home="/quan-tri" />} />
+        <Route path="quan-tri" element={<NotificationInboxProvider><WorkspaceLayout kind="admin" /></NotificationInboxProvider>}>
+          <Route index element={<AdminHome />} />
+          <Route path="tai-khoan" element={<AdminAccountsPage />}>
+            <Route path=":accountId" element={<AdminAccountDetailPage />} />
+          </Route>
+          <Route path="giao-dich" element={<TransferHistoryPage />}>
+            <Route path=":transferId" element={<TransferDetailPage />} />
+          </Route>
+          <Route path="bao-cao" element={<TransactionReportPage />} />
+          <Route path="thong-bao" element={<NotificationsPage />} />
+          <Route path="cai-dat" element={<SettingsRedirect home="/quan-tri/tai-khoan" />} />
+          <Route path="ho-so" element={<SettingsRedirect home="/quan-tri/tai-khoan" />} />
         </Route>
       </Route>
     </Routes>

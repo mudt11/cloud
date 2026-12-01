@@ -28,7 +28,8 @@ function detailError(error: unknown): DetailError {
 }
 
 function BackToHistory() {
-  return <Link className="secondary-button transfer-detail-back" to="..">Quay lại lịch sử</Link>;
+  const { session } = useSession();
+  return <Link className="secondary-button transfer-detail-back" to="..">{session?.user.role === 'ADMIN' ? 'Quay lại danh sách giao dịch' : 'Quay lại lịch sử'}</Link>;
 }
 
 function TransferDetailCard({ transfer, recipientName, onRefresh, retrySeconds }: {
@@ -37,6 +38,7 @@ function TransferDetailCard({ transfer, recipientName, onRefresh, retrySeconds }
   onRefresh: () => void;
   retrySeconds: number;
 }) {
+  const { session } = useSession();
   const recipientLabel = recipientName === undefined ? 'Đang tra cứu…' : recipientName ?? 'Chưa tra cứu được';
 
   return (
@@ -51,7 +53,7 @@ function TransferDetailCard({ transfer, recipientName, onRefresh, retrySeconds }
         <div><dt>Mã giao dịch</dt><dd className="transfer-reference">{transfer.id}</dd></div>
         <div><dt>Tài khoản gửi</dt><dd><MaskedAccountNumber number={transfer.fromAccountNumber} /></dd></div>
         <div><dt>Tài khoản nhận</dt><dd><MaskedAccountNumber number={transfer.toAccountNumber} /></dd></div>
-        <div><dt>Tên người nhận</dt><dd><span role="status">{recipientLabel}</span></dd></div>
+        {session?.user.role !== 'ADMIN' && <div><dt>Tên người nhận</dt><dd><span role="status">{recipientLabel}</span></dd></div>}
         <div><dt>Nội dung</dt><dd>{transfer.description || '—'}</dd></div>
         <div><dt>Thời gian tạo</dt><dd><TransferDateTime value={transfer.createdAt} /></dd></div>
         <div>
@@ -78,7 +80,9 @@ function TransferDetail({ transferId, accessToken }: { transferId: string; acces
   const [attempt, setAttempt] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const retry = useRetryAfter();
-  const recipientNumber = view.kind === 'ready' ? view.transfer.toAccountNumber : undefined;
+  const { session } = useSession();
+  const admin = session?.user.role === 'ADMIN';
+  const recipientNumber = !admin && view.kind === 'ready' ? view.transfer.toAccountNumber : undefined;
   const currentRecipient = recipient?.number === recipientNumber ? recipient : undefined;
   const rememberRetry = useEffectEvent((error: ApiError) => {
     if (error.retryAfterSeconds) retry.start(error.retryAfterSeconds);
@@ -129,7 +133,7 @@ function TransferDetail({ transferId, accessToken }: { transferId: string; acces
       <header>
         <h1 ref={headingRef} tabIndex={-1}>Chi tiết giao dịch</h1>
         <nav className="transfer-detail-breadcrumb" aria-label="Đường dẫn">
-          <Link to="..">Lịch sử giao dịch</Link>
+          <Link to="..">{admin ? 'Quản lý giao dịch' : 'Lịch sử giao dịch'}</Link>
           <span aria-hidden="true">/</span>
           <span aria-current="page">Chi tiết</span>
         </nav>

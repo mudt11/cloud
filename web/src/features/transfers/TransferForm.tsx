@@ -13,6 +13,7 @@ import type { TransferReview } from './transfer-intent';
 import {
   accountNumberPattern,
   amountExceedsBalance,
+  defaultTransferDescription,
   digitsFromPastedAmount,
   editTransferAmount,
   formatTransferAmountInput,
@@ -22,6 +23,7 @@ import {
 
 interface TransferFormProps {
   source: Account;
+  senderName: string;
   accessToken: string;
   previous?: TransferReview;
   savedRecipients: readonly SavedRecipient[];
@@ -35,12 +37,12 @@ type LookupResult =
 
 const lookupDelayMs = 250;
 
-export function TransferForm({ source, accessToken, previous, savedRecipients, onReview }: TransferFormProps) {
+export function TransferForm({ source, senderName, accessToken, previous, savedRecipients, onReview }: TransferFormProps) {
   const descriptionId = useId();
   const savedRecipientId = useId();
   const [number, setNumber] = useState(previous?.body.toAccountNumber ?? '');
   const [amount, setAmount] = useState(previous?.body.amount ?? '');
-  const [description, setDescription] = useState(previous?.body.description ?? '');
+  const [description, setDescription] = useState(() => previous?.body.description ?? defaultTransferDescription(senderName));
   const [lookup, setLookup] = useState<LookupResult | undefined>(() => {
     if (previous && previous.recipient.accountNumber === previous.body.toAccountNumber) {
       return { kind: 'verified', recipient: previous.recipient };

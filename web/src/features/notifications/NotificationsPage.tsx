@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router';
 import type { BankNotification } from '../../shared/api/contracts';
+import { useSession } from '../../shared/session/SessionProvider';
 import { formatVnd } from '../../shared/format/format-vnd';
 import { PageState } from '../../shared/ui/PageState';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
@@ -15,8 +16,9 @@ const dateTime = new Intl.DateTimeFormat('vi-VN', {
 });
 const count = new Intl.NumberFormat('vi-VN');
 
-function NotificationItem({ item, disabled, reading, onMarkRead }: {
+function NotificationItem({ item, historyPath, disabled, reading, onMarkRead }: {
   item: BankNotification;
+  historyPath: string;
   disabled: boolean;
   reading: boolean;
   onMarkRead: (notification: BankNotification) => void;
@@ -51,7 +53,7 @@ function NotificationItem({ item, disabled, reading, onMarkRead }: {
         {incoming ? '+' : '−'}{formatVnd(item.amount)}
       </p>
       <div className="notification-item-actions">
-        <Link className="notification-transfer-link" to={`/lich-su-giao-dich/${encodeURIComponent(item.transferId)}`}>
+        <Link className="notification-transfer-link" to={`${historyPath}/${encodeURIComponent(item.transferId)}`}>
           Xem chi tiết <span className="visually-hidden">giao dịch {item.transferId.slice(-8)}</span>
           <ChevronRight size={16} aria-hidden="true" />
         </Link>
@@ -67,6 +69,9 @@ function NotificationItem({ item, disabled, reading, onMarkRead }: {
 }
 
 export function NotificationsPage() {
+  const { session } = useSession();
+  const admin = session?.user.role === 'ADMIN';
+  const historyPath = admin ? '/quan-tri/giao-dich' : '/lich-su-giao-dich';
   const { unreadCount, query, response, listError, readError, readingId, retrySeconds,
     showUnreadOnly, goToPage, refresh, markRead } = useNotificationInbox();
   const results = useRef<HTMLDivElement>(null);
@@ -97,7 +102,7 @@ export function NotificationsPage() {
     <section className="notifications-page">
       <header className="notifications-heading">
         <h1>Thông báo</h1>
-        <p className="page-description">Cập nhật giao dịch chuyển và nhận tiền thành công của bạn.</p>
+        <p className="page-description">{admin ? 'Hộp thư của tài khoản quản trị đang đăng nhập.' : 'Cập nhật giao dịch chuyển và nhận tiền thành công của bạn.'}</p>
       </header>
 
       <section className="notification-inbox" aria-labelledby="notification-inbox-heading">
@@ -124,7 +129,7 @@ export function NotificationsPage() {
           )}
           {items?.length === 0 && !refillingPage && !listError && (
             <PageState variant="empty" title={query.unreadOnly ? 'Bạn đã đọc hết thông báo' : 'Chưa có thông báo'}
-              description={query.unreadOnly ? undefined : 'Thông báo sẽ xuất hiện khi bạn chuyển hoặc nhận tiền thành công.'}
+              description={query.unreadOnly || admin ? undefined : 'Thông báo sẽ xuất hiện khi bạn chuyển hoặc nhận tiền thành công.'}
               action={query.unreadOnly && (
                 <button type="button" className="secondary-button" disabled={controlsDisabled} onClick={() => showUnreadOnly(false)}>
                   Xem tất cả
@@ -134,7 +139,7 @@ export function NotificationsPage() {
           {!!items?.length && (
             <ul className="notification-items" aria-label="Danh sách thông báo" role="list">
               {items.map((item) => (
-                <NotificationItem key={item.id} item={item} disabled={controlsDisabled} reading={readingId === item.id}
+                <NotificationItem key={item.id} item={item} historyPath={historyPath} disabled={controlsDisabled} reading={readingId === item.id}
                   onMarkRead={markItem} />
               ))}
             </ul>

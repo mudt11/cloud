@@ -16,7 +16,6 @@ import './transaction-report.css';
 
 type ReportPeriod = Pick<ReportSummaryQuery, 'fromDate' | 'toDate'>;
 type PeriodErrors = Partial<Record<keyof ReportPeriod, string>>;
-type AccountSummary = Extract<ReportSummary, { scope: 'ACCOUNT' }>;
 
 type AccountView =
   | { kind: 'loading' }
@@ -24,7 +23,7 @@ type AccountView =
   | { kind: 'ready'; account: Account }
   | { kind: 'error'; message: string };
 
-type ReportView = { kind: 'ready'; summary: AccountSummary } | { kind: 'error'; message: string };
+type ReportView = { kind: 'ready'; summary: ReportSummary } | { kind: 'error'; message: string };
 
 const countFormatter = new Intl.NumberFormat('vi-VN');
 const reportTimestamp = new Intl.DateTimeFormat('vi-VN', {
@@ -63,27 +62,34 @@ function reportDateLabel(value: string) {
   return value.split('-').reverse().join('/');
 }
 
-function ReportMetrics({ summary }: { summary: AccountSummary }) {
+function ReportMetrics({ summary }: { summary: ReportSummary }) {
   const count = (value: number) => countFormatter.format(value);
 
   return (
     <section className="report-summary" aria-label="Kết quả báo cáo" aria-live="polite">
-      <dl className="report-metrics">
+      <dl className={summary.scope === 'SYSTEM' ? 'report-metrics report-metrics--system' : 'report-metrics'}>
         <div className="report-metric">
           <dt>Giao dịch thành công</dt>
           <dd className="report-metric-value">{count(summary.transactionCount)}</dd>
-          <dd className="report-metric-detail">{count(summary.incomingCount)} nhận · {count(summary.outgoingCount)} gửi</dd>
+          {summary.scope === 'ACCOUNT' && <dd className="report-metric-detail">{count(summary.incomingCount)} nhận · {count(summary.outgoingCount)} gửi</dd>}
         </div>
-        <div className="report-metric">
-          <dt>Tổng tiền vào</dt>
-          <dd className="report-metric-value report-metric-credit">{formatVnd(summary.totalIncoming)}</dd>
-          <dd className="report-metric-detail">{count(summary.incomingCount)} giao dịch</dd>
-        </div>
-        <div className="report-metric">
-          <dt>Tổng tiền ra</dt>
-          <dd className="report-metric-value">{formatVnd(summary.totalOutgoing)}</dd>
-          <dd className="report-metric-detail">{count(summary.outgoingCount)} giao dịch</dd>
-        </div>
+        {summary.scope === 'SYSTEM' ? (
+          <div className="report-metric">
+            <dt>Doanh số chuyển tiền</dt>
+            <dd className="report-metric-value">{formatVnd(summary.transferVolume)}</dd>
+          </div>
+        ) : <>
+          <div className="report-metric">
+            <dt>Tổng tiền vào</dt>
+            <dd className="report-metric-value report-metric-credit">{formatVnd(summary.totalIncoming)}</dd>
+            <dd className="report-metric-detail">{count(summary.incomingCount)} giao dịch</dd>
+          </div>
+          <div className="report-metric">
+            <dt>Tổng tiền ra</dt>
+            <dd className="report-metric-value">{formatVnd(summary.totalOutgoing)}</dd>
+            <dd className="report-metric-detail">{count(summary.outgoingCount)} giao dịch</dd>
+          </div>
+        </>}
       </dl>
       {summary.transactionCount === 0 && (
         <p className="report-period-empty">Không có giao dịch thành công trong kỳ này.</p>
@@ -92,7 +98,7 @@ function ReportMetrics({ summary }: { summary: AccountSummary }) {
   );
 }
 
-function ReportInformation({ summary }: { summary: AccountSummary }) {
+function ReportInformation({ summary }: { summary: ReportSummary }) {
   return (
     <section className="report-information" aria-labelledby="report-information-heading">
       <h2 id="report-information-heading">Thông tin báo cáo</h2>
@@ -118,7 +124,7 @@ function downloadCsv(blob: Blob, filename: string) {
   }
 }
 
-function AccountReport({ account, accessToken }: { account: Account; accessToken: string }) {
+function ReportForm({ account, accessToken }: { account?: Account; accessToken: string }) {
   const today = new Date(Date.now() + vietnamOffsetMs).toISOString().slice(0, 10);
   const [period, setPeriod] = useState(() => defaultReportPeriod(today));
   const [draft, setDraft] = useState(period);
@@ -129,7 +135,8 @@ function AccountReport({ account, accessToken }: { account: Account; accessToken
   const pendingExport = useRef<ReturnType<typeof exportReportCsv> | undefined>(undefined);
   const retry = useRetryAfter();
   const exportRetry = useRetryAfter();
-  const accountId = account.id;
+  const accountId = account?.id;
+  const scope = account ? 'ACCOUNT' : 'SYSTEM';
   const view = result?.period === period ? result.view : undefined;
   const draftChanged = draft.fromDate !== period.fromDate || draft.toDate !== period.toDate;
   const canExport = view?.kind === 'ready' && !draftChanged && !exporting && exportRetry.seconds === 0;
@@ -143,9 +150,9 @@ function AccountReport({ account, accessToken }: { account: Account; accessToken
     let active = true;
     async function loadReport() {
       try {
-        const summary = await getReportSummary(accessToken, { ...period, scope: 'ACCOUNT', accountId });
+        const summary = await getReportSummary(accessToken, { ...period, scope, accountId });
         if (!active) return;
-        if (summary.scope !== 'ACCOUNT' || summary.accountId !== accountId
+        if (summary.scope !== scope || summary.accountId !== (accountId ?? null)
             || summary.fromDate !== period.fromDate || summary.toDate !== period.toDate) {
           throw new Error('Dữ liệu báo cáo không khớp với tài khoản hoặc kỳ đã chọn.');
         }
@@ -159,7 +166,7 @@ function AccountReport({ account, accessToken }: { account: Account; accessToken
     }
     void loadReport();
     return () => { active = false; };
-  }, [accessToken, accountId, period]);
+  }, [accessToken, accountId, scope, period]);
 
   function changeDate(field: keyof ReportPeriod, value: string) {
     setErrors({});
@@ -182,7 +189,7 @@ function AccountReport({ account, accessToken }: { account: Account; accessToken
 
   async function exportCsv() {
     if (!canExport || pendingExport.current) return;
-    const request = exportReportCsv(accessToken, { ...period, scope: 'ACCOUNT', accountId });
+    const request = exportReportCsv(accessToken, { ...period, scope, accountId });
     pendingExport.current = request;
     setExporting(true);
     setExportNotice(undefined);
@@ -210,10 +217,10 @@ function AccountReport({ account, accessToken }: { account: Account; accessToken
     <>
       <form className="report-filters" aria-label="Kỳ báo cáo" onSubmit={applyPeriod} noValidate>
         <div className="report-account">
-          <span>Tài khoản VND</span>
+          <span>{account ? 'Tài khoản VND' : 'Phạm vi'}</span>
           <div className="report-account-value">
-            <span aria-hidden="true">•••• {account.accountNumber.slice(-4)}</span>
-            <span className="visually-hidden">Số tài khoản kết thúc bằng {account.accountNumber.slice(-4)}</span>
+            {account ? <><span aria-hidden="true">•••• {account.accountNumber.slice(-4)}</span>
+            <span className="visually-hidden">Số tài khoản kết thúc bằng {account.accountNumber.slice(-4)}</span></> : 'Toàn hệ thống'}
           </div>
         </div>
         <FormField label="Từ ngày" name="fromDate" type="date" required value={draft.fromDate}
@@ -246,7 +253,7 @@ function AccountReport({ account, accessToken }: { account: Account; accessToken
       )}
       {view?.kind === 'ready' && <ReportMetrics summary={view.summary} />}
 
-      <MonthlySpendingChart accessToken={accessToken} accountId={accountId} today={today} />
+      {accountId && <MonthlySpendingChart accessToken={accessToken} accountId={accountId} today={today} />}
 
       {view?.kind === 'ready' && <ReportInformation summary={view.summary} />}
     </>
@@ -256,6 +263,7 @@ function AccountReport({ account, accessToken }: { account: Account; accessToken
 export function TransactionReportPage() {
   const { session } = useSession();
   const accessToken = session?.accessToken;
+  const system = session?.user.role === 'ADMIN';
   const [accountView, setAccountView] = useState<AccountView>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const retry = useRetryAfter();
@@ -264,7 +272,7 @@ export function TransactionReportPage() {
   });
 
   useEffect(() => {
-    if (!accessToken) return;
+    if (!accessToken || system) return;
     let active = true;
     getMyAccount(accessToken).then(
       (account) => { if (active) setAccountView({ kind: 'ready', account }); },
@@ -280,21 +288,22 @@ export function TransactionReportPage() {
       },
     );
     return () => { active = false; };
-  }, [accessToken, attempt]);
+  }, [accessToken, system, attempt]);
 
   return (
     <section className="transaction-report">
       <header className="report-heading">
-        <h1>Báo cáo giao dịch</h1>
+        <h1>{system ? 'Báo cáo hệ thống' : 'Báo cáo giao dịch'}</h1>
         <p className="page-description">Tổng hợp giao dịch thành công trong khoảng ngày đã chọn.</p>
       </header>
 
-      {accountView.kind === 'loading' && <PageState variant="loading" title="Đang tải thông tin tài khoản" />}
-      {accountView.kind === 'missing' && (
+      {system && accessToken && <ReportForm accessToken={accessToken} />}
+      {!system && accountView.kind === 'loading' && <PageState variant="loading" title="Đang tải thông tin tài khoản" />}
+      {!system && accountView.kind === 'missing' && (
         <PageState variant="empty" title="Bạn chưa có tài khoản VND" description="Mở tài khoản VND ở Tổng quan để xem báo cáo."
           action={<Link className="primary-link" to="/tong-quan">Về Tổng quan</Link>} />
       )}
-      {accountView.kind === 'error' && (
+      {!system && accountView.kind === 'error' && (
         <PageState variant="error" title="Không tải được thông tin tài khoản" description={accountView.message}
           action={
             <button type="button" className="secondary-button" disabled={retry.seconds > 0} onClick={() => {
@@ -305,8 +314,8 @@ export function TransactionReportPage() {
             </button>
           } />
       )}
-      {accountView.kind === 'ready' && accessToken && (
-        <AccountReport key={accountView.account.id} account={accountView.account} accessToken={accessToken} />
+      {!system && accountView.kind === 'ready' && accessToken && (
+        <ReportForm key={accountView.account.id} account={accountView.account} accessToken={accessToken} />
       )}
     </section>
   );

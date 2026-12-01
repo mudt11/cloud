@@ -46,12 +46,12 @@ export function TransferResult({
         title: 'Giao dịch đang xử lý',
         tone: 'pending',
         caption: automaticCheckEnded
-          ? 'Giao dịch vẫn đang xử lý. Bạn có thể quay lại đây để kiểm tra trạng thái.'
+          ? 'Đã dừng tự động kiểm tra. Bạn có thể xem lại giao dịch trong lịch sử hoặc kiểm tra trạng thái tại đây.'
           : 'MiniBank đang kiểm tra trạng thái giao dịch. Yêu cầu đã được ghi nhận.',
       }
     : sending
     ? { title: 'Đang gửi yêu cầu', tone: 'pending', caption: 'MiniBank đang tiếp nhận thông tin chuyển tiền.' }
-    : { title: 'Chưa xác định kết quả', tone: 'pending', caption: 'Kiểm tra lại yêu cầu đã gửi để tìm kết quả.' };
+    : { title: 'Chưa xác định kết quả', tone: 'pending', caption: 'Giao dịch có thể đã được tiếp nhận. Hãy kiểm tra lại yêu cầu hiện tại.' };
 
   const retryLabel = retrySeconds ? 'Thử lại sau ' + retrySeconds + ' giây' : undefined;
   const SaveIcon = recipientSaved ? BookmarkCheck : BookmarkPlus;
@@ -78,6 +78,7 @@ export function TransferResult({
       {finished ? (
         <div className="transfer-actions">
           <Link className="secondary-button" to="/tong-quan">Về Tổng quan</Link>
+          {status === 'REJECTED' && <Link className="secondary-button" to="/lich-su-giao-dich">Về lịch sử giao dịch</Link>}
           {status === 'SUCCEEDED' && (
             <button
               className="secondary-button transfer-save-recipient"
@@ -93,7 +94,7 @@ export function TransferResult({
         </div>
       ) : status === 'PENDING' ? (
         <div className="transfer-actions">
-          {automaticCheckEnded && <Link className="secondary-button" to="/tong-quan">Về Tổng quan</Link>}
+          {automaticCheckEnded && <Link className="secondary-button" to="/lich-su-giao-dich">Về lịch sử giao dịch</Link>}
           <button type="button" className="secondary-button" onClick={onCheck} disabled={checking || retrySeconds > 0}>
             {checking ? 'Đang kiểm tra…' : retryLabel ?? 'Kiểm tra trạng thái'}
           </button>

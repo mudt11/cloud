@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Link, useOutlet } from 'react-router';
 import { ApiError } from '../../shared/api/client';
+import { uuidInputPattern } from '../../shared/api/contracts';
 import type { PaginatedResponse, Transfer, TransferListQuery, TransferStatus } from '../../shared/api/contracts';
 import { useRetryAfter } from '../../shared/api/useRetryAfter';
 import { formatVnd } from '../../shared/format/format-vnd';
@@ -14,6 +15,7 @@ import { listTransfers } from './transfer-api';
 import './transfer-history.css';
 
 interface Filters {
+  accountId: string;
   fromDate: string;
   toDate: string;
   direction: NonNullable<TransferListQuery['direction']> | '';
@@ -32,7 +34,7 @@ type HistoryResult =
   | { kind: 'missing-account' }
   | { kind: 'error'; message: string };
 
-const emptyFilters: Filters = { fromDate: '', toDate: '', direction: '', status: '' };
+const emptyFilters: Filters = { accountId: '', fromDate: '', toDate: '', direction: '', status: '' };
 const statusLabels: Record<TransferStatus, string> = {
   PENDING: 'Đang xử lý',
   SUCCEEDED: 'Thành công',
@@ -80,15 +82,15 @@ export function TransferStatusBadge({ status }: { status: TransferStatus }) {
   return <span className={'history-status history-status--' + status.toLowerCase()}>{statusLabels[status]}</span>;
 }
 
-function TransferHistoryTable({ items, userId }: { items: Transfer[]; userId: string }) {
+function TransferHistoryTable({ items, userId, admin }: { items: Transfer[]; userId: string; admin: boolean }) {
   return (
     <table className="history-table" role="table">
-      <caption className="visually-hidden">Giao dịch đã gửi hoặc nhận</caption>
+      <caption className="visually-hidden">{admin ? 'Giao dịch toàn hệ thống' : 'Giao dịch đã gửi hoặc nhận'}</caption>
       <thead role="rowgroup">
         <tr role="row">
           <th role="columnheader" scope="col">Thời gian</th>
-          <th role="columnheader" scope="col">Tài khoản đối ứng</th>
-          <th role="columnheader" scope="col">Chiều tiền</th>
+          <th role="columnheader" scope="col">{admin ? 'Tài khoản gửi' : 'Tài khoản đối ứng'}</th>
+          <th role="columnheader" scope="col">{admin ? 'Tài khoản nhận' : 'Chiều tiền'}</th>
           <th role="columnheader" scope="col" className="history-amount">Số tiền</th>
           <th role="columnheader" scope="col">Trạng thái</th>
           <th role="columnheader" scope="col"><span className="visually-hidden">Thao tác</span></th>
@@ -97,7 +99,7 @@ function TransferHistoryTable({ items, userId }: { items: Transfer[]; userId: st
       <tbody role="rowgroup">
         {items.map((transfer) => {
           const outgoing = transfer.requesterUserId === userId;
-          const number = outgoing ? transfer.toAccountNumber : transfer.fromAccountNumber;
+          const number = admin || !outgoing ? transfer.fromAccountNumber : transfer.toAccountNumber;
           const settled = transfer.status === 'SUCCEEDED';
           const amount = formatVnd(transfer.amount);
 
@@ -107,11 +109,13 @@ function TransferHistoryTable({ items, userId }: { items: Transfer[]; userId: st
                 <TransferDateTime value={transfer.createdAt} />
               </td>
               <td role="cell" className="history-counterparty">
-                <MaskedAccountNumber number={number} />
+                {admin && <span className="admin-account-prefix">Gửi · </span>}<MaskedAccountNumber number={number} />
               </td>
-              <td role="cell" className="history-direction">{outgoing ? 'Tiền ra' : 'Tiền vào'}</td>
-              <td role="cell" className={'history-amount' + (settled && !outgoing ? ' history-amount--credit' : '')}>
-                {settled ? (outgoing ? '−' : '+') : ''}{amount}
+              <td role="cell" className="history-direction">{admin
+                ? <><span className="admin-account-prefix">Nhận · </span><MaskedAccountNumber number={transfer.toAccountNumber} /></>
+                : outgoing ? 'Tiền ra' : 'Tiền vào'}</td>
+              <td role="cell" className={'history-amount' + (!admin && settled && !outgoing ? ' history-amount--credit' : '')}>
+                {!admin && settled ? (outgoing ? '−' : '+') : ''}{amount}
               </td>
               <td role="cell" className="history-state">
                 <TransferStatusBadge status={transfer.status} />
@@ -132,6 +136,7 @@ function TransferHistoryTable({ items, userId }: { items: Transfer[]; userId: st
 export function TransferHistoryPage() {
   const { session } = useSession();
   const accessToken = session?.accessToken;
+  const admin = session?.user.role === 'ADMIN';
   const detail = useOutlet();
   const showingDetail = detail !== null;
   const [draft, setDraft] = useState(emptyFilters);
@@ -155,7 +160,7 @@ export function TransferHistoryPage() {
 
     async function loadHistory() {
       try {
-        const account = filters.direction ? await getMyAccount(token) : undefined;
+        const account = !admin && filters.direction ? await getMyAccount(token) : undefined;
         if (!active) return;
         const response = await listTransfers(token, {
           page,
@@ -163,7 +168,7 @@ export function TransferHistoryPage() {
           toDate: filters.toDate || undefined,
           direction: filters.direction || undefined,
           status: filters.status || undefined,
-          accountId: account?.id,
+          accountId: admin ? filters.accountId || undefined : account?.id,
         });
         if (!active) return;
 
@@ -175,7 +180,7 @@ export function TransferHistoryPage() {
         setResult({ request, view: { kind: 'ready', response } });
       } catch (error) {
         if (!active) return;
-        if (error instanceof ApiError && error.status === 404 && error.code === 'ACCOUNT_NOT_FOUND') {
+        if (!admin && error instanceof ApiError && error.status === 404 && error.code === 'ACCOUNT_NOT_FOUND') {
           setResult({ request, view: { kind: 'missing-account' } });
           return;
         }
@@ -188,7 +193,7 @@ export function TransferHistoryPage() {
 
     void loadHistory();
     return () => { active = false; };
-  }, [accessToken, request, showingDetail]);
+  }, [accessToken, admin, request, showingDetail]);
 
   function load(filters: Filters, page: number) {
     resultsRef.current?.focus();
@@ -228,18 +233,24 @@ export function TransferHistoryPage() {
   return (
     <section className="transfer-history">
       <header className="history-heading">
-        <h1>Lịch sử giao dịch</h1>
-        <p className="page-description">Tra cứu các giao dịch bạn đã gửi hoặc nhận.</p>
+        <h1>{admin ? 'Quản lý giao dịch' : 'Lịch sử giao dịch'}</h1>
+        <p className="page-description">{admin ? 'Tra cứu các yêu cầu chuyển tiền trong hệ thống.' : 'Tra cứu các giao dịch bạn đã gửi hoặc nhận.'}</p>
       </header>
 
-      <form className="history-filters" aria-label="Lọc giao dịch" onSubmit={applyFilters}>
+      <form className={admin ? "history-filters admin-transfer-filters" : "history-filters"} aria-label="Lọc giao dịch" onSubmit={applyFilters}>
         <FormField label="Từ ngày" name="fromDate" type="date" value={draft.fromDate} error={dateErrors.fromDate}
           onChange={(event) => updateDate('fromDate', event.currentTarget.value)} />
         <FormField label="Đến ngày" name="toDate" type="date" value={draft.toDate} error={dateErrors.toDate}
           onChange={(event) => updateDate('toDate', event.currentTarget.value)} />
+        {admin && <FormField label="Account ID" name="accountId" value={draft.accountId} placeholder="Nhập UUID"
+          pattern={uuidInputPattern} title="Nhập UUID của tài khoản"
+          onChange={(e) => {
+            const accountId = e.currentTarget.value.trim();
+            setDraft({ ...draft, accountId, direction: accountId ? draft.direction : '' });
+          }} />}
         <div className="form-field">
           <label htmlFor="history-direction">Chiều tiền</label>
-          <select id="history-direction" className="form-input" value={draft.direction}
+          <select id="history-direction" disabled={admin && !draft.accountId} className="form-input" value={draft.direction}
             onChange={(event) => setDraft({ ...draft, direction: event.currentTarget.value as Filters['direction'] })}>
             <option value="">Tất cả</option>
             <option value="INCOMING">Tiền vào</option>
@@ -280,7 +291,7 @@ export function TransferHistoryPage() {
         )}
         {!!items?.length && meta && session && (
           <div className="history-list">
-            <TransferHistoryTable items={items} userId={session.user.id} />
+            <TransferHistoryTable items={items} userId={session.user.id} admin={admin} />
             <div className="history-pagination">
               <p role="status">Hiển thị {(meta.page - 1) * meta.pageSize + 1}–{(meta.page - 1) * meta.pageSize + items.length} / {meta.totalItems} giao dịch</p>
               <nav aria-label="Phân trang lịch sử giao dịch">

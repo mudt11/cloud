@@ -28,6 +28,18 @@
   min-width: 0;
 }
 
+.admin-account-prefix { display: none; }
+
+@container (min-width: 44.01rem) {
+  .history-filters.admin-transfer-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 41rem) {
+  .admin-account-prefix { display: inline; }
+}
+
 .history-apply {
   min-height: 3rem;
   margin-top: calc(0.9375rem * 1.5 + 0.45rem);

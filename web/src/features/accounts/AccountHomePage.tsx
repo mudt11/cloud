@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useState } from 'react';
-import { ArrowRightLeft, Check, Copy, Landmark, LoaderCircle, ShieldCheck, Wallet, WalletCards } from 'lucide-react';
+import { ArrowRightLeft, ChartNoAxesColumn, Check, Copy, History, Landmark, LoaderCircle, ShieldCheck, Wallet, WalletCards } from 'lucide-react';
 import { Link } from 'react-router';
 import { ApiError } from '../../shared/api/client';
 import type { Account } from '../../shared/api/contracts';
@@ -9,7 +9,9 @@ import { hasMockSmartPin } from '../../shared/mocks/mock-smart-pin';
 import { useSession } from '../../shared/session/SessionProvider';
 import { PageState } from '../../shared/ui/PageState';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
+import { readTransferIntent } from '../transfers/transfer-intent';
 import { getMyAccount, openMyAccount } from './account-api';
+import { RecentTransfers } from './RecentTransfers';
 import { SmartPinSetup } from './SmartPinSetup';
 
 type AccountView =
@@ -136,6 +138,8 @@ function AccountSummary({ account }: { account: Account }) {
 export function AccountHomePage() {
   const { session } = useSession();
   const accessToken = session?.accessToken;
+  const currentTransfer = session && readTransferIntent(session.user.id);
+  const needsTransferCheck = currentTransfer && (!currentTransfer.transfer || currentTransfer.transfer.status === 'PENDING');
   const [view, setView] = useState<AccountView>({ kind: 'loading' });
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [opening, setOpening] = useState(false);
@@ -262,6 +266,20 @@ export function AccountHomePage() {
         <>
           {opened && <RequestNotice tone="success">Tài khoản VND đã sẵn sàng.</RequestNotice>}
           <AccountSummary key={view.account.id} account={view.account} />
+          <nav className="account-quick-links" aria-label="Thao tác nhanh">
+            {needsTransferCheck && (
+              <Link className="secondary-button" to="/chuyen-tien">
+                <ArrowRightLeft aria-hidden="true" size={18} /> Kiểm tra giao dịch đang xử lý
+              </Link>
+            )}
+            <Link className="secondary-button" to="/lich-su-giao-dich">
+              <History aria-hidden="true" size={18} /> Lịch sử giao dịch
+            </Link>
+            <Link className="secondary-button" to="/bao-cao-giao-dich">
+              <ChartNoAxesColumn aria-hidden="true" size={18} /> Báo cáo giao dịch
+            </Link>
+          </nav>
+          {accessToken && <RecentTransfers key={view.account.id} accessToken={accessToken} accountId={view.account.id} />}
         </>
       )}
     </section>
