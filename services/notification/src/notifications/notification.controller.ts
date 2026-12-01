@@ -24,6 +24,7 @@ import {
 import { NotificationResponseDto } from './dto/notification-response.dto';
 import { AuthenticatedUser } from '../common/guards/jwt-auth.guard';
 import { Roles } from '../common/decorators/roles.decorator';
+import { ValidationException } from '../common/exceptions/app.exception';
 import {
   ParseUuidParamPipe,
   assertNoExtraQuery,
@@ -102,10 +103,26 @@ export class NotificationController {
   @ApiResponse({ status: 404, description: 'RESOURCE_NOT_FOUND' })
   async markAsRead(
     @Param('notificationId', ParseUuidParamPipe) notificationId: string,
-    @Body() _body: EmptyBodyDto,
+    @Body() body: EmptyBodyDto,
     @Req() req: Request,
   ) {
     assertNoExtraQuery(req.query as Record<string, any>);
+
+    if (
+      body !== undefined &&
+      (typeof body !== 'object' || body === null || Array.isArray(body))
+    ) {
+      throw new ValidationException(
+        'Nội dung đánh dấu đã đọc phải là đối tượng JSON rỗng {}',
+        [
+          {
+            field: 'body',
+            code: 'INVALID_TYPE',
+            message: 'Body phải là đối tượng JSON rỗng {}',
+          },
+        ],
+      );
+    }
 
     const user = req.user as AuthenticatedUser;
     const requestId = req.requestId!;

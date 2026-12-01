@@ -6,11 +6,13 @@ import { createGlobalValidationPipe } from './common/pipes/validation.pipe';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { RequestIdInterceptor } from './common/interceptors/request-id.interceptor';
 import { contentTypeJsonMiddleware } from './common/middleware/content-type.middleware';
+import { methodNotAllowedMiddleware } from './common/middleware/method-not-allowed.middleware';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bodyParser: false });
 
-  // 0. Kiểm tra Content-Type cho request có body (C02, 415 UNSUPPORTED_MEDIA_TYPE)
+  // 0. Kiểm tra method hợp lệ (405) & Content-Type (415) (C02, C03)
+  app.use(methodNotAllowedMiddleware);
   app.use(contentTypeJsonMiddleware);
 
   // 1. Giới hạn body 16 KiB
