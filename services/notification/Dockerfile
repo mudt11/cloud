@@ -9,7 +9,7 @@ RUN npm ci
 COPY . .
 RUN npm run build && \
     rm -f migrations/*.js migrations/*.d.ts migrations/*.js.map && \
-    npx tsc migrations/*.ts --outDir migrations --module commonjs --target ES2022 --esModuleInterop --declaration false --skipLibCheck
+    npx tsc --ignoreConfig migrations/*.ts --outDir migrations --module commonjs --target ES2022 --esModuleInterop --declaration false --skipLibCheck
 
 FROM node:22-alpine AS runner
 WORKDIR /app

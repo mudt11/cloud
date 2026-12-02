@@ -1,9 +1,10 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CreateNotificationsAndInbox202611031000 = void 0;
-class CreateNotificationsAndInbox202611031000 {
-    name = 'CreateNotificationsAndInbox202611031000';
+exports.CreateNotificationsAndInbox1793700000000 = void 0;
+class CreateNotificationsAndInbox1793700000000 {
+    name = 'CreateNotificationsAndInbox1793700000000';
     async up(queryRunner) {
+        // 1. Create notifications table
         await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS notifications (
         id UUID NOT NULL,
@@ -24,10 +25,12 @@ class CreateNotificationsAndInbox202611031000 {
         CONSTRAINT chk_notifications_amount CHECK (amount > 0)
       );
     `);
+        // Indexes for notifications
         await queryRunner.query(`
       CREATE INDEX IF NOT EXISTS idx_notifications_recipient_created ON notifications (recipient_user_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_notifications_recipient_unread ON notifications (recipient_user_id, created_at DESC) WHERE read_at IS NULL;
     `);
+        // 2. Create consumer_inbox table
         await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS consumer_inbox (
         consumer_name VARCHAR(100) NOT NULL,
@@ -42,5 +45,5 @@ class CreateNotificationsAndInbox202611031000 {
         await queryRunner.query(`DROP TABLE IF EXISTS notifications;`);
     }
 }
-exports.CreateNotificationsAndInbox202611031000 = CreateNotificationsAndInbox202611031000;
+exports.CreateNotificationsAndInbox1793700000000 = CreateNotificationsAndInbox1793700000000;
 //# sourceMappingURL=202611031000_create_notifications_and_inbox.js.map

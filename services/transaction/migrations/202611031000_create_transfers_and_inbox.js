@@ -1,9 +1,10 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CreateTransfersAndInbox202611031000 = void 0;
-class CreateTransfersAndInbox202611031000 {
-    name = 'CreateTransfersAndInbox202611031000';
+exports.CreateTransfersAndInbox1793700000000 = void 0;
+class CreateTransfersAndInbox1793700000000 {
+    name = 'CreateTransfersAndInbox1793700000000';
     async up(queryRunner) {
+        // 1. Create transfers table
         await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS transfers (
         id UUID NOT NULL,
@@ -32,6 +33,7 @@ class CreateTransfersAndInbox202611031000 {
         CONSTRAINT chk_transfers_amount CHECK (amount > 0 AND amount <= 1000000000)
       );
     `);
+        // Indexes for transfers
         await queryRunner.query(`
       CREATE INDEX IF NOT EXISTS idx_transfers_from_user ON transfers (from_user_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_transfers_to_user ON transfers (to_user_id, created_at DESC);
@@ -40,6 +42,7 @@ class CreateTransfersAndInbox202611031000 {
       CREATE INDEX IF NOT EXISTS idx_transfers_committed_at ON transfers (committed_at DESC) WHERE committed_at IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_transfers_pending_lease ON transfers (status, lease_until) WHERE status = 'PENDING';
     `);
+        // 2. Create consumer_inbox table
         await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS consumer_inbox (
         consumer_name VARCHAR(100) NOT NULL,
@@ -54,5 +57,5 @@ class CreateTransfersAndInbox202611031000 {
         await queryRunner.query(`DROP TABLE IF EXISTS transfers;`);
     }
 }
-exports.CreateTransfersAndInbox202611031000 = CreateTransfersAndInbox202611031000;
+exports.CreateTransfersAndInbox1793700000000 = CreateTransfersAndInbox1793700000000;
 //# sourceMappingURL=202611031000_create_transfers_and_inbox.js.map
