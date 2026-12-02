@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class CreateNotificationsAndInbox202611031000 implements MigrationInterface {
-  name = 'CreateNotificationsAndInbox202611031000';
+export class CreateNotificationsAndInbox1793700000000 implements MigrationInterface {
+  name = 'CreateNotificationsAndInbox1793700000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     // 1. Create notifications table

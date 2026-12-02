@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class CreateTransfersAndInbox202611031000 implements MigrationInterface {
-  name = 'CreateTransfersAndInbox202611031000';
+export class CreateTransfersAndInbox1793700000000 implements MigrationInterface {
+  name = 'CreateTransfersAndInbox1793700000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     // 1. Create transfers table
