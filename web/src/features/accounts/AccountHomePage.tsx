@@ -1,18 +1,16 @@
 import { useEffect, useEffectEvent, useState } from 'react';
-import { ArrowRightLeft, ChartNoAxesColumn, Check, Copy, History, Landmark, LoaderCircle, ShieldCheck, Wallet, WalletCards } from 'lucide-react';
+import { ArrowRightLeft, ChartNoAxesColumn, Check, Copy, History, Landmark, LoaderCircle, Wallet, WalletCards } from 'lucide-react';
 import { Link } from 'react-router';
 import { ApiError } from '../../shared/api/client';
 import type { Account } from '../../shared/api/contracts';
 import { useRetryAfter } from '../../shared/api/useRetryAfter';
 import { formatVnd } from '../../shared/format/format-vnd';
-import { hasMockSmartPin } from '../../shared/mocks/mock-smart-pin';
 import { useSession } from '../../shared/session/SessionProvider';
 import { PageState } from '../../shared/ui/PageState';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
 import { readTransferIntent } from '../transfers/transfer-intent';
 import { getMyAccount, openMyAccount } from './account-api';
 import { RecentTransfers } from './RecentTransfers';
-import { SmartPinSetup } from './SmartPinSetup';
 
 type AccountView =
   | { kind: 'loading' }
@@ -32,8 +30,6 @@ const vietnamDate = new Intl.DateTimeFormat('vi-VN', {
 
 function AccountSummary({ account }: { account: Account }) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const [pinReady, setPinReady] = useState(() => hasMockSmartPin(account.id));
-  const [showPinSetup, setShowPinSetup] = useState(false);
   const active = account.status === 'ACTIVE';
 
   async function copyAccountNumber() {
@@ -99,31 +95,6 @@ function AccountSummary({ account }: { account: Account }) {
             <dd><time dateTime={account.createdAt}>{vietnamDate.format(new Date(account.createdAt))}</time></dd>
           </div>
         </dl>
-        <section className="account-pin" aria-labelledby="account-pin-heading">
-          <div className="smart-pin-intro">
-            <ShieldCheck aria-hidden="true" size={20} />
-            <div>
-              <h3 id="account-pin-heading">Smart-PIN</h3>
-              {pinReady
-                ? <p className="smart-pin-ready" role="status">Đã thiết lập cho tài khoản này.</p>
-                : <p>Dùng 6 chữ số để xác nhận giao dịch.</p>}
-            </div>
-          </div>
-          {showPinSetup ? (
-            <SmartPinSetup
-              accountId={account.id}
-              onCancel={() => setShowPinSetup(false)}
-              onComplete={() => {
-                setPinReady(true);
-                setShowPinSetup(false);
-              }}
-            />
-          ) : !pinReady && (
-            <button type="button" className="secondary-button account-pin-button" onClick={() => setShowPinSetup(true)}>
-              Thiết lập Smart-PIN
-            </button>
-          )}
-        </section>
         {active && (
           <Link className="secondary-button account-transfer-link" to="/chuyen-tien">
             <ArrowRightLeft aria-hidden="true" size={18} />

@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { ChevronDown, LoaderCircle } from 'lucide-react';
+import { LoaderCircle } from 'lucide-react';
 import { ApiError } from '../api/client';
-import type { RegisterInput } from '../api/contracts';
+import type { LoginInput } from '../api/contracts';
 import { useRetryAfter } from '../api/useRetryAfter';
 import { validateUserField } from '../api/user-validation';
 import type { UserField } from '../api/user-validation';
-import { demoAccounts } from '../mocks/mock-user';
 import { FormField } from './FormField';
 import { PasswordField } from './PasswordField';
 import { RequestNotice } from './RequestNotice';
@@ -16,7 +15,7 @@ type FieldErrors = Partial<Record<UserField, string>>;
 interface AuthFormProps {
   mode: 'login' | 'register';
   initialEmail?: string;
-  submit: (values: RegisterInput) => Promise<void>;
+  submit: (values: LoginInput & { displayName: string }) => Promise<void>;
 }
 
 const loginFields: UserField[] = ['email', 'password'];
@@ -51,12 +50,6 @@ export function AuthForm({ mode, initialEmail = '', submit }: AuthFormProps) {
       ...current,
       [field]: validateUserField(field, values[field], mode) ?? current[field],
     }));
-  }
-
-  function useDemoAccount(email: string, password: string) {
-    setValues((current) => ({ ...current, email, password }));
-    setErrors({});
-    if (!retry.seconds) setProblem('');
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -165,26 +158,6 @@ export function AuthForm({ mode, initialEmail = '', submit }: AuthFormProps) {
             : isRegistration ? 'Tạo tài khoản đăng nhập' : 'Đăng nhập'}
         </button>
       </form>
-      {!isRegistration && (
-        <details className="demo-access">
-          <summary>
-            Dùng tài khoản mẫu <ChevronDown size={16} aria-hidden="true" />
-          </summary>
-          <div className="demo-access-options">
-            {demoAccounts.map((account) => (
-              <button
-                key={account.email}
-                type="button"
-                className="secondary-button"
-                disabled={pending}
-                onClick={() => useDemoAccount(account.email, account.password)}
-              >
-                {account.label}
-              </button>
-            ))}
-          </div>
-        </details>
-      )}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, LockKeyhole, LockKeyholeOpen } from 'lucide-react';
 import { Link } from 'react-router';
 import type { BankNotification } from '../../shared/api/contracts';
 import { useSession } from '../../shared/session/SessionProvider';
@@ -23,23 +23,36 @@ function NotificationItem({ item, historyPath, disabled, reading, onMarkRead }: 
   reading: boolean;
   onMarkRead: (notification: BankNotification) => void;
 }) {
-  const incoming = item.direction === 'INCOMING';
+  const statusNotice = item.type === 'ACCOUNT_STATUS_CHANGED';
+  const incoming = !statusNotice && item.direction === 'INCOMING';
   const unread = item.readAt === null;
-  const DirectionIcon = incoming ? ArrowDownLeft : ArrowUpRight;
-  const counterparty = /tài khoản\s+([0-9]{10})$/iu.exec(item.message)?.[1]?.slice(-4);
+  const Icon = statusNotice
+    ? item.accountStatus === 'FROZEN' ? LockKeyhole : LockKeyholeOpen
+    : incoming ? ArrowDownLeft : ArrowUpRight;
+  const title = statusNotice ? item.message : incoming ? 'Nhận tiền thành công' : 'Chuyển tiền thành công';
+  const counterparty = statusNotice ? undefined : /tài khoản\s+([0-9]{10})$/iu.exec(item.message)?.[1]?.slice(-4);
 
   return (
-    <li className={'notification-item' + (unread ? ' notification-item--unread' : '')}>
+    <li className={'notification-item' + (unread ? ' notification-item--unread' : '') + (statusNotice ? ' notification-item--account-status' : '')}>
       <span className={'notification-direction-icon' + (incoming ? ' notification-direction-icon--incoming' : '')}>
-        <DirectionIcon size={20} aria-hidden="true" />
+        <Icon size={20} aria-hidden="true" />
       </span>
       <div className="notification-item-main">
         <div className="notification-item-heading">
-          <h3>{incoming ? 'Nhận tiền thành công' : 'Chuyển tiền thành công'}</h3>
+          <h3>{title}</h3>
           <span className={'notification-read-state' + (unread ? ' notification-read-state--unread' : '')}>
             {unread ? 'Chưa đọc' : 'Đã đọc'}
           </span>
         </div>
+        {statusNotice && (
+          <>
+            <p className="notification-counterparty">
+              Tài khoản <span aria-hidden="true">•••• {item.accountNumberLastFour}</span>
+              <span className="visually-hidden">kết thúc bằng {item.accountNumberLastFour}</span>
+            </p>
+            <p className="notification-reason">Lý do: {item.reason}</p>
+          </>
+        )}
         {counterparty && (
           <p className="notification-counterparty">
             {incoming ? 'Từ tài khoản' : 'Đến tài khoản'}{' '}
@@ -49,21 +62,27 @@ function NotificationItem({ item, historyPath, disabled, reading, onMarkRead }: 
         )}
         <time dateTime={item.createdAt}>{dateTime.format(new Date(item.createdAt))}</time>
       </div>
-      <p className={'notification-amount' + (incoming ? ' notification-amount--incoming' : '')}>
-        {incoming ? '+' : '−'}{formatVnd(item.amount)}
-      </p>
-      <div className="notification-item-actions">
-        <Link className="notification-transfer-link" to={`${historyPath}/${encodeURIComponent(item.transferId)}`}>
-          Xem chi tiết <span className="visually-hidden">giao dịch {item.transferId.slice(-8)}</span>
-          <ChevronRight size={16} aria-hidden="true" />
-        </Link>
-        {unread && (
-          <button type="button" className="secondary-button notification-mark" disabled={disabled} aria-busy={reading}
-            onClick={() => onMarkRead(item)}>
-            {reading ? 'Đang cập nhật…' : 'Đánh dấu đã đọc'}
-          </button>
-        )}
-      </div>
+      {!statusNotice && (
+        <p className={'notification-amount' + (incoming ? ' notification-amount--incoming' : '')}>
+          {incoming ? '+' : '−'}{formatVnd(item.amount)}
+        </p>
+      )}
+      {(!statusNotice || unread) && (
+        <div className="notification-item-actions">
+          {!statusNotice && (
+            <Link className="notification-transfer-link" to={`${historyPath}/${encodeURIComponent(item.transferId)}`}>
+              Xem chi tiết <span className="visually-hidden">giao dịch {item.transferId.slice(-8)}</span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </Link>
+          )}
+          {unread && (
+            <button type="button" className="secondary-button notification-mark" disabled={disabled} aria-busy={reading}
+              onClick={() => onMarkRead(item)}>
+              {reading ? 'Đang cập nhật…' : 'Đánh dấu đã đọc'}
+            </button>
+          )}
+        </div>
+      )}
     </li>
   );
 }
@@ -102,7 +121,7 @@ export function NotificationsPage() {
     <section className="notifications-page">
       <header className="notifications-heading">
         <h1>Thông báo</h1>
-        <p className="page-description">{admin ? 'Hộp thư của tài khoản quản trị đang đăng nhập.' : 'Cập nhật giao dịch chuyển và nhận tiền thành công của bạn.'}</p>
+        <p className="page-description">{admin ? 'Hộp thư của tài khoản quản trị đang đăng nhập.' : 'Cập nhật giao dịch và trạng thái tài khoản VND của bạn.'}</p>
       </header>
 
       <section className="notification-inbox" aria-labelledby="notification-inbox-heading">
@@ -129,7 +148,7 @@ export function NotificationsPage() {
           )}
           {items?.length === 0 && !refillingPage && !listError && (
             <PageState variant="empty" title={query.unreadOnly ? 'Bạn đã đọc hết thông báo' : 'Chưa có thông báo'}
-              description={query.unreadOnly || admin ? undefined : 'Thông báo sẽ xuất hiện khi bạn chuyển hoặc nhận tiền thành công.'}
+              description={query.unreadOnly || admin ? undefined : 'Thông báo mới về giao dịch và trạng thái tài khoản sẽ xuất hiện tại đây.'}
               action={query.unreadOnly && (
                 <button type="button" className="secondary-button" disabled={controlsDisabled} onClick={() => showUnreadOnly(false)}>
                   Xem tất cả

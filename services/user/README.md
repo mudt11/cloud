@@ -6,7 +6,7 @@ User Service quản lý danh tính đăng nhập, mật khẩu đã băm, vai tr
 
 | Mã | Phương thức và đường dẫn | Chức năng |
 |---|---|---|
-| U01 | POST /api/v1/auth/register | Tạo người dùng CUSTOMER; không nhận role do client gửi |
+| U01 | POST /api/v1/auth/register | Tạo CUSTOMER với email, số điện thoại và CCCD duy nhất |
 | U02 | POST /api/v1/auth/login | Kiểm tra mật khẩu Argon2id và phát JWT RS256, thời hạn 15 phút |
 | U03 | GET /api/v1/users/me | Đọc hồ sơ hiện tại của người dùng đã xác thực |
 | U04 | PATCH /api/v1/users/me | Chỉ đổi displayName của chính người gọi |
@@ -16,6 +16,10 @@ User Service quản lý danh tính đăng nhập, mật khẩu đã băm, vai tr
 Bảng users được tạo bởi migration migrations/202612020900_create_users.ts. API không trả mật khẩu hoặc bản băm mật khẩu. Email được loại khoảng trắng hai đầu và chuyển thành chữ thường trước khi kiểm tra trùng; displayName được chuẩn hóa NFC và loại khoảng trắng hai đầu. JWT gồm sub, name, role, iss, aud, iat, exp, jti và header kid.
 
 ## Cấu hình và chạy trên máy cá nhân
+
+Đặt `USER_IDENTITY_HMAC_KEY` trong cấu hình riêng của User Service. Khóa là 32 byte ngẫu nhiên biểu diễn bằng 64 ký tự hex. Giữ cùng khóa cho các tiến trình dùng chung một `user_db` và qua các lần khởi động để duy trì khả năng đối chiếu CCCD.
+
+Khi cập nhật database đã có, chạy migration trước khi khởi động User Service mới. Migration dừng nếu phát hiện số điện thoại trùng sau chuẩn hóa. Hồ sơ cũ cần nhập lại đủ CCCD mới có mã đối chiếu. API đăng ký nhận `identityNumber` ở cấp ngoài cùng và `phoneNumber` trong `profileDetails`. API hồ sơ trả bốn số cuối của CCCD.
 
 1. Khởi động PostgreSQL, tạo user_db cùng tài khoản cơ sở dữ liệu riêng cho dịch vụ. Sao chép .env.example thành .env, điền DATABASE_URL; không đưa .env vào Git.
 2. Tạo RSA private key tối thiểu 2048 bit. Giữ file khóa bí mật và chỉ cấp cho User Service. Ví dụ với OpenSSL và PowerShell:

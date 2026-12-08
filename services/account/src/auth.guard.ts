@@ -4,8 +4,35 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  private jwks = createRemoteJWKSet(new URL(process.env.JWT_JWKS_URL || 'http://localhost:3001/api/v1/auth/jwks'), { cacheMaxAge: 300_000 });
-  async canActivate(ctx:ExecutionContext){const req=ctx.switchToHttp().getRequest();const h=req.headers.authorization;if(typeof h!=='string'||!h.startsWith('Bearer '))throw new UnauthorizedException({code:'UNAUTHENTICATED',message:'Cần Bearer token'});try{const {payload}=await jwtVerify(h.slice(7),this.jwks,{issuer:'mini-bank-user',audience:'mini-bank-api',algorithms:['RS256'],clockTolerance:30});if(!payload.sub||!['CUSTOMER','ADMIN'].includes(String(payload.role)))throw new Error('claims');req.user={sub:payload.sub,role:payload.role,name:payload.name};return true}catch(e:any){if(e?.name==='JWKSTimeout'||e?.name==='JWKSInvalid'||e?.code==='ECONNREFUSED'||e?.cause?.code==='ECONNREFUSED'||e?.message?.includes('fetch failed'))throw new ServiceUnavailableException({code:'SERVICE_UNAVAILABLE',message:'Không thể nạp khóa xác thực từ User Service'});throw new UnauthorizedException({code:'UNAUTHENTICATED',message:'Access token không hợp lệ hoặc đã hết hạn'})}}
+  private readonly jwksUrl = new URL(process.env.JWT_JWKS_URL || 'http://localhost:3001/api/v1/auth/jwks');
+  private readonly jwks = createRemoteJWKSet(this.jwksUrl, { cacheMaxAge: 300_000 });
+
+  async canActivate(ctx: ExecutionContext) {
+    const req = ctx.switchToHttp().getRequest();
+    const authorization = req.headers.authorization;
+    const invalid = () => new UnauthorizedException({ code: 'UNAUTHENTICATED', message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hiệu lực' });
+    const unavailable = () => new ServiceUnavailableException({ code: 'SERVICE_UNAVAILABLE', message: 'Không thể xác thực phiên với User Service' });
+    if (typeof authorization !== 'string' || !authorization.startsWith('Bearer ')) throw invalid();
+
+    const { payload } = await jwtVerify(authorization.slice(7), this.jwks, {
+      issuer: 'mini-bank-user', audience: 'mini-bank-api', algorithms: ['RS256'], clockTolerance: 30,
+    }).catch((error) => {
+      if (['JWKSTimeout', 'JWKSInvalid'].includes(error?.name)
+          || error?.code === 'ECONNREFUSED' || error?.cause?.code === 'ECONNREFUSED'
+          || error?.message?.includes('fetch failed')) throw unavailable();
+      throw invalid();
+    });
+    if (!payload.sub || (payload.role !== 'CUSTOMER' && payload.role !== 'ADMIN')) throw invalid();
+
+    const response = await fetch(new URL('./session/check', this.jwksUrl), {
+      headers: { authorization }, signal: AbortSignal.timeout(2_000), redirect: 'error', cache: 'no-store',
+    }).catch(() => { throw unavailable(); });
+    if (response.status === 401) throw invalid();
+    if (response.status !== 204) throw unavailable();
+
+    req.user = { sub: payload.sub, role: payload.role, name: payload.name };
+    return true;
+  }
 }
 
 @Injectable()

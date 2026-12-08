@@ -1,5 +1,56 @@
 export type UserRole = 'CUSTOMER' | 'ADMIN';
 
+export interface LoginRecoveryInput {
+  email: string;
+  phoneNumber: string;
+  identityNumber: string;
+}
+
+export type RecoveryChannel = 'EMAIL' | 'SMS';
+export type RecoveryDecision = 'APPROVED' | 'REJECTED';
+export type RecoveryStatus = 'PENDING' | RecoveryDecision | 'VERIFIED' | 'COMPLETED' | 'EXPIRED';
+
+export interface LoginRecoveryState {
+  status: RecoveryStatus;
+  expiresAt: string;
+}
+
+export interface LoginRecoveryStarted extends LoginRecoveryState {
+  id: string;
+  requestToken: string;
+}
+
+export interface AdminLoginRecoveryRequest {
+  id: string;
+  email: string;
+  phoneLastFour: string | null;
+  identityLastFour: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface AdminLoginStatus {
+  userId: string;
+  loginLockedAt: string | null;
+}
+
+export interface AdminLoginRecoveryDetail {
+  id: string;
+  status: Exclude<RecoveryStatus, 'EXPIRED'>;
+  createdAt: string;
+  expiresAt: string;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+  canReview: boolean;
+  user: Pick<User, 'id' | 'email' | 'displayName' | 'createdAt'> & {
+    loginLockedAt: string | null;
+    fullName: string | null;
+    phoneNumber: string | null;
+    dateOfBirth: string | null;
+    identityLastFour: string | null;
+  };
+}
+
 export const avatarFileTypes = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const avatarMaxBytes = 512 * 1024;
 export const preferredNameMaxLength = 60;
@@ -93,6 +144,15 @@ export interface AccountStatusChange {
   reason: string;
 }
 
+export interface AccountAuditEntry {
+  id: string;
+  actorId: string;
+  oldStatus: Account['status'];
+  newStatus: Account['status'];
+  reason: string;
+  createdAt: string;
+}
+
 export const uuidInputPattern = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
 
 export interface TransferInput {
@@ -176,7 +236,8 @@ export interface LoginInput {
 
 export interface RegisterInput extends LoginInput {
   displayName: string;
-  profileDetails?: UserProfileDetails;
+  identityNumber: string;
+  profileDetails: Omit<UserProfileDetails, 'identityLastFour'> & { phoneNumber: string };
 }
 
 export interface LoginData {
@@ -202,17 +263,30 @@ export interface PaginatedResponse<T> extends ApiSuccess<{ items: T[] }> {
   meta: PaginationMeta;
 }
 
-export interface BankNotification {
+interface NotificationBase {
   id: string;
+  message: string;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export interface TransferNotification extends NotificationBase {
   transferId: string;
   type: 'TRANSFER_SUCCEEDED';
   direction: 'OUTGOING' | 'INCOMING';
   amount: string;
   currency: 'VND';
-  message: string;
-  createdAt: string;
-  readAt: string | null;
 }
+
+export interface AccountStatusNotification extends NotificationBase {
+  type: 'ACCOUNT_STATUS_CHANGED';
+  accountId: string;
+  accountNumberLastFour: string;
+  accountStatus: Account['status'];
+  reason: string;
+}
+
+export type BankNotification = TransferNotification | AccountStatusNotification;
 
 export interface NotificationListQuery {
   page?: number;

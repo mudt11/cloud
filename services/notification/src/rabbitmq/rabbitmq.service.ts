@@ -5,6 +5,7 @@ import * as amqplib from 'amqplib';
 export const EXCHANGE_NAME = 'bank.events.v1';
 export const EXCHANGE_TYPE = 'topic';
 export const TRANSFER_POSTED_ROUTING_KEY = 'transfer.posted.v1';
+export const ACCOUNT_STATUS_CHANGED_ROUTING_KEY = 'account.status.changed.v1';
 export const RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
 
 /**
@@ -111,7 +112,7 @@ export class RabbitMqService implements OnModuleInit, OnModuleDestroy {
   async assertQueueTopology(
     queueName: string,
     dlqName: string,
-    routingKey: string,
+    ...routingKeys: string[]
   ): Promise<void> {
     if (!this.channel) throw new Error('RabbitMQ channel not available');
 
@@ -135,10 +136,12 @@ export class RabbitMqService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
-    await this.channel.bindQueue(queueName, EXCHANGE_NAME, routingKey);
+    for (const routingKey of routingKeys) {
+      await this.channel.bindQueue(queueName, EXCHANGE_NAME, routingKey);
+    }
 
     this.logger.log(
-      `Topology ready: queue='${queueName}', retry='${retryQueueName}', dlq='${dlqName}', key='${routingKey}'`,
+      `Topology ready: queue='${queueName}', retry='${retryQueueName}', dlq='${dlqName}', keys='${routingKeys.join(', ')}'`,
     );
   }
 

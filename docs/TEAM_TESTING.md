@@ -77,6 +77,8 @@ $password = 'LocalDemoPassword2026!'
 
 Invoke-RestMethod -Method Post -Uri "$baseUser/auth/register" -ContentType 'application/json' -Body (@{
   email = $email; password = $password; displayName = 'Quynh Demo'
+  identityNumber = '000000000042'
+  profileDetails = @{ phoneNumber = '0900000042' }
 } | ConvertTo-Json)
 
 $login = Invoke-RestMethod -Method Post -Uri "$baseUser/auth/login" -ContentType 'application/json' -Body (@{

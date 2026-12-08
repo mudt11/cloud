@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import type { NotificationAccountStatus, NotificationDirection, NotificationType } from '../entities/notification.entity';
 
 /**
  * Hợp đồng M04 / N01 / N02 — Notification response model
@@ -7,20 +8,32 @@ export class NotificationResponseDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ format: 'uuid' })
-  transferId: string;
+  @ApiProperty({ enum: ['TRANSFER_SUCCEEDED', 'ACCOUNT_STATUS_CHANGED'] })
+  type: NotificationType;
 
-  @ApiProperty({ example: 'TRANSFER_SUCCEEDED' })
-  type: string;
+  @ApiPropertyOptional({ format: 'uuid' })
+  transferId?: string;
 
-  @ApiProperty({ enum: ['OUTGOING', 'INCOMING'] })
-  direction: 'OUTGOING' | 'INCOMING';
+  @ApiPropertyOptional({ enum: ['OUTGOING', 'INCOMING'] })
+  direction?: NotificationDirection;
 
-  @ApiProperty({ example: '100000', type: 'string' })
-  amount: string;
+  @ApiPropertyOptional({ example: '100000', type: 'string' })
+  amount?: string;
 
-  @ApiProperty({ example: 'VND' })
-  currency: string;
+  @ApiPropertyOptional({ example: 'VND' })
+  currency?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  accountId?: string;
+
+  @ApiPropertyOptional({ example: '7759' })
+  accountNumberLastFour?: string;
+
+  @ApiPropertyOptional({ enum: ['FROZEN', 'ACTIVE'] })
+  accountStatus?: NotificationAccountStatus;
+
+  @ApiPropertyOptional()
+  reason?: string;
 
   @ApiProperty({ example: 'Bạn đã chuyển 100.000 VND' })
   message: string;

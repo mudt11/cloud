@@ -1,4 +1,4 @@
-import { ArrowRightLeft, Bell, ChartNoAxesColumn, History, Landmark, LayoutGrid, LogOut, Settings } from 'lucide-react';
+import { ArrowRightLeft, Bell, ChartNoAxesColumn, History, Landmark, LayoutGrid, LogOut, Settings, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { adminNotificationsPath, notificationsPath, useNotificationInbox } from '../../features/notifications/NotificationInboxProvider';
@@ -125,6 +125,12 @@ export function WorkspaceLayout({ kind }: { kind: WorkspaceKind }) {
             <Bell aria-hidden="true" size={19} />
             <span>Thông báo</span>
           </NavLink>
+          {isAdmin && (
+            <NavLink to="/quan-tri/khoi-phuc-dang-nhap">
+              <ShieldCheck aria-hidden="true" size={19} />
+              <span>Yêu cầu mở khóa</span>
+            </NavLink>
+          )}
           <Link {...settingsLink}>
             <Settings aria-hidden="true" size={19} />
             <span>Cài đặt</span>

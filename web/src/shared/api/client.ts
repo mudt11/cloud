@@ -1,4 +1,3 @@
-import { mockTransport } from '../mocks/mock-transport';
 import type { ApiErrorDetail, ApiErrorEnvelope, ApiRequest, ApiSuccess } from './contracts';
 
 export const sessionEvents = new EventTarget();
@@ -62,7 +61,12 @@ function sendRequest(
   if (body !== undefined) headers.set('Content-Type', 'application/json');
   if (accessToken) headers.set('Authorization', 'Bearer ' + accessToken);
   if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey);
-  return mockTransport({ method, path, headers, body });
+
+  return fetch(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
 }
 
 async function readPayload<T extends ApiSuccess<unknown>>(response: Response) {

@@ -9,13 +9,14 @@ import { useSession } from '../../shared/session/SessionProvider';
 import { FormField } from '../../shared/ui/FormField';
 import { PageState } from '../../shared/ui/PageState';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
-import { getMyAccount } from '../accounts/account-api';
+import { getMyAccount, listAdminAccounts } from '../accounts/account-api';
 import { MonthlySpendingChart } from './MonthlySpendingChart';
 import { exportReportCsv, getReportSummary } from './report-api';
 import './transaction-report.css';
 
 type ReportPeriod = Pick<ReportSummaryQuery, 'fromDate' | 'toDate'>;
 type PeriodErrors = Partial<Record<keyof ReportPeriod, string>>;
+type ExportDirection = '' | 'INCOMING' | 'OUTGOING';
 
 type AccountView =
   | { kind: 'loading' }
@@ -124,12 +125,17 @@ function downloadCsv(blob: Blob, filename: string) {
   }
 }
 
-function ReportForm({ account, accessToken }: { account?: Account; accessToken: string }) {
+function ReportForm({ account, accessToken, showMonthlyChart = false }: {
+  account?: Account;
+  accessToken: string;
+  showMonthlyChart?: boolean;
+}) {
   const today = new Date(Date.now() + vietnamOffsetMs).toISOString().slice(0, 10);
   const [period, setPeriod] = useState(() => defaultReportPeriod(today));
   const [draft, setDraft] = useState(period);
   const [errors, setErrors] = useState<PeriodErrors>({});
   const [result, setResult] = useState<{ period: ReportPeriod; view: ReportView }>();
+  const [exportDirection, setExportDirection] = useState<ExportDirection>('');
   const [exporting, setExporting] = useState(false);
   const [exportNotice, setExportNotice] = useState<{ tone: 'error' | 'success'; message: string }>();
   const pendingExport = useRef<ReturnType<typeof exportReportCsv> | undefined>(undefined);
@@ -189,7 +195,10 @@ function ReportForm({ account, accessToken }: { account?: Account; accessToken: 
 
   async function exportCsv() {
     if (!canExport || pendingExport.current) return;
-    const request = exportReportCsv(accessToken, { ...period, scope, accountId });
+    const request = exportReportCsv(accessToken, {
+      ...period, scope, accountId,
+      direction: scope === 'ACCOUNT' && exportDirection ? exportDirection : undefined,
+    });
     pendingExport.current = request;
     setExporting(true);
     setExportNotice(undefined);
@@ -213,6 +222,12 @@ function ReportForm({ account, accessToken }: { account?: Account; accessToken: 
     }
   }
 
+  const exportButton = (
+    <button type="button" className="secondary-button" disabled={!canExport} aria-busy={exporting} onClick={exportCsv}>
+      {exporting ? 'Đang xuất CSV…' : 'Xuất CSV'}
+    </button>
+  );
+
   return (
     <>
       <form className="report-filters" aria-label="Kỳ báo cáo" onSubmit={applyPeriod} noValidate>
@@ -229,10 +244,31 @@ function ReportForm({ account, accessToken }: { account?: Account; accessToken: 
           error={errors.toDate} onChange={(event) => changeDate('toDate', event.currentTarget.value)} />
         <div className="report-filter-actions">
           <button type="submit" className="primary-link" disabled={retry.seconds > 0 || exporting}>Xem báo cáo</button>
-          <button type="button" className="secondary-button" disabled={!canExport} aria-busy={exporting} onClick={exportCsv}>
-            {exporting ? 'Đang xuất CSV…' : 'Xuất CSV'}
-          </button>
+          {!accountId && exportButton}
         </div>
+        {accountId && (
+          <>
+            <div className="form-field">
+              <label htmlFor="report-export-direction">Chiều tiền khi xuất CSV</label>
+              <select
+                id="report-export-direction"
+                className="form-input"
+                value={exportDirection}
+                disabled={exporting}
+                onChange={(event) => {
+                  const direction = event.currentTarget.value;
+                  setExportDirection(direction === 'INCOMING' || direction === 'OUTGOING' ? direction : '');
+                  setExportNotice(undefined);
+                }}
+              >
+                <option value="">Tất cả</option>
+                <option value="INCOMING">Tiền vào</option>
+                <option value="OUTGOING">Tiền ra</option>
+              </select>
+            </div>
+            <div className="report-filter-actions">{exportButton}</div>
+          </>
+        )}
         {exportRetry.seconds > 0 ? (
           <p className="field-message report-export-hint">Có thể xuất lại sau {exportRetry.seconds} giây.</p>
         ) : draftChanged && (
@@ -253,9 +289,85 @@ function ReportForm({ account, accessToken }: { account?: Account; accessToken: 
       )}
       {view?.kind === 'ready' && <ReportMetrics summary={view.summary} />}
 
-      {accountId && <MonthlySpendingChart accessToken={accessToken} accountId={accountId} today={today} />}
+      {showMonthlyChart && accountId && <MonthlySpendingChart accessToken={accessToken} accountId={accountId} today={today} />}
 
       {view?.kind === 'ready' && <ReportInformation summary={view.summary} />}
+    </>
+  );
+}
+
+function AdminReport({ accessToken }: { accessToken: string }) {
+  const [account, setAccount] = useState<Account>();
+  const [number, setNumber] = useState('');
+  const [numberError, setNumberError] = useState('');
+  const [problem, setProblem] = useState('');
+  const [searching, setSearching] = useState(false);
+  const pendingSearch = useRef<ReturnType<typeof listAdminAccounts> | undefined>(undefined);
+  const retry = useRetryAfter();
+
+  useEffect(() => () => { pendingSearch.current = undefined; }, []);
+
+  async function findAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pendingSearch.current || retry.seconds) return;
+    setNumberError('');
+    setProblem('');
+    const accountNumber = number.trim();
+    if (!/^[0-9]{10}$/.test(accountNumber)) {
+      setNumberError('Nhập đúng 10 chữ số của tài khoản.');
+      const input = event.currentTarget.elements.namedItem('report-account-number');
+      if (input instanceof HTMLInputElement) input.focus();
+      return;
+    }
+
+    const request = listAdminAccounts(accessToken, { accountNumber, page: 1, pageSize: 1 });
+    pendingSearch.current = request;
+    setSearching(true);
+    try {
+      const response = await request;
+      if (pendingSearch.current !== request) return;
+      const match = response.data.items.find((item) => item.accountNumber === accountNumber);
+      if (match) setAccount(match);
+      else setNumberError('Không tìm thấy số tài khoản này.');
+    } catch (error) {
+      if (pendingSearch.current !== request) return;
+      if (error instanceof ApiError && error.retryAfterSeconds) retry.start(error.retryAfterSeconds);
+      setProblem(error instanceof Error ? error.message : 'Không tra cứu được tài khoản. Vui lòng thử lại.');
+    } finally {
+      if (pendingSearch.current === request) {
+        pendingSearch.current = undefined;
+        setSearching(false);
+      }
+    }
+  }
+
+  return (
+    <>
+      <form className="report-filters" aria-label="Tra cứu tài khoản cho báo cáo" aria-busy={searching}
+        onSubmit={findAccount} noValidate>
+        <FormField label="Số tài khoản VND" name="report-account-number" inputMode="numeric"
+          maxLength={10} autoComplete="off" placeholder="Nhập 10 chữ số" value={number}
+          error={numberError} readOnly={searching} onChange={(event) => {
+            setNumber(event.currentTarget.value);
+            setNumberError('');
+            setProblem('');
+          }} />
+        <div className="report-filter-actions">
+          <button type="submit" className="primary-link" disabled={searching || retry.seconds > 0}>
+            {searching ? 'Đang tìm tài khoản…' : retry.seconds ? `Thử lại sau ${retry.seconds} giây` : 'Xem theo tài khoản'}
+          </button>
+          {account && (
+            <button type="button" className="secondary-button" disabled={searching} onClick={() => {
+              setAccount(undefined);
+              setNumber('');
+              setNumberError('');
+              setProblem('');
+            }}>Về báo cáo hệ thống</button>
+          )}
+        </div>
+      </form>
+      {problem && <RequestNotice tone="error">{problem}</RequestNotice>}
+      <ReportForm key={account?.id ?? 'system'} account={account} accessToken={accessToken} />
     </>
   );
 }
@@ -297,7 +409,7 @@ export function TransactionReportPage() {
         <p className="page-description">Tổng hợp giao dịch thành công trong khoảng ngày đã chọn.</p>
       </header>
 
-      {system && accessToken && <ReportForm accessToken={accessToken} />}
+      {system && accessToken && <AdminReport accessToken={accessToken} />}
       {!system && accountView.kind === 'loading' && <PageState variant="loading" title="Đang tải thông tin tài khoản" />}
       {!system && accountView.kind === 'missing' && (
         <PageState variant="empty" title="Bạn chưa có tài khoản VND" description="Mở tài khoản VND ở Tổng quan để xem báo cáo."
@@ -315,7 +427,7 @@ export function TransactionReportPage() {
           } />
       )}
       {!system && accountView.kind === 'ready' && accessToken && (
-        <ReportForm key={accountView.account.id} account={accountView.account} accessToken={accessToken} />
+        <ReportForm key={accountView.account.id} account={accountView.account} accessToken={accessToken} showMonthlyChart />
       )}
     </section>
   );

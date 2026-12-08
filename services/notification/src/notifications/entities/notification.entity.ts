@@ -9,6 +9,8 @@ import {
 } from 'typeorm';
 
 export type NotificationDirection = 'OUTGOING' | 'INCOMING';
+export type NotificationType = 'TRANSFER_SUCCEEDED' | 'ACCOUNT_STATUS_CHANGED';
+export type NotificationAccountStatus = 'ACTIVE' | 'FROZEN';
 
 export const bigintStringTransformer: ValueTransformer = {
   to: (value: string | number | undefined | null) => {
@@ -39,19 +41,32 @@ export class NotificationEntity {
   recipientUserId: string;
 
   @Column({ type: 'varchar', length: 50, default: 'TRANSFER_SUCCEEDED' })
-  type: string;
+  type: NotificationType;
 
-  @Column({ name: 'transfer_id', type: 'uuid' })
-  transferId: string;
+  @Column({ name: 'transfer_id', type: 'uuid', nullable: true })
+  transferId: string | null;
 
-  @Column({ type: 'varchar', length: 10 })
-  direction: NotificationDirection;
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  direction: NotificationDirection | null;
 
   @Column({
     type: 'bigint',
+    nullable: true,
     transformer: bigintStringTransformer,
   })
-  amount: string;
+  amount: string | null;
+
+  @Column({ name: 'account_id', type: 'uuid', nullable: true })
+  accountId: string | null;
+
+  @Column({ name: 'account_number_last_four', type: 'varchar', length: 4, nullable: true })
+  accountNumberLastFour: string | null;
+
+  @Column({ name: 'account_status', type: 'varchar', length: 20, nullable: true })
+  accountStatus: NotificationAccountStatus | null;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  reason: string | null;
 
   @Column({ type: 'varchar', length: 3, default: 'VND' })
   currency: string;

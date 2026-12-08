@@ -3,6 +3,9 @@ import { AdminAccountsPage } from '../../features/accounts/AdminAccountsPage';
 import { AdminAccountDetailPage } from '../../features/accounts/AdminAccountDetailPage';
 import { AccountHomePage } from '../../features/accounts/AccountHomePage';
 import { LoginPage } from '../../features/auth/LoginPage';
+import { LoginRecoveryPage } from '../../features/auth/LoginRecoveryPage';
+import { AdminLoginRecoveryPage } from '../../features/auth/AdminLoginRecoveryPage';
+import { AdminLoginRecoveryDetailPage } from '../../features/auth/AdminLoginRecoveryDetailPage';
 import { RegisterPage } from '../../features/auth/RegisterPage';
 import { NotificationInboxProvider, notificationsPath } from '../../features/notifications/NotificationInboxProvider';
 import { NotificationsPage } from '../../features/notifications/NotificationsPage';
@@ -63,6 +66,7 @@ export function AppRoutes() {
         <Route element={<SignedOutOnly />}>
           <Route path="dang-nhap" element={<LoginPage />} />
           <Route path="dang-ky" element={<RegisterPage />} />
+          <Route path="mo-khoa-dang-nhap" element={<LoginRecoveryPage />} />
         </Route>
         <Route
           path="*"
@@ -103,6 +107,8 @@ export function AppRoutes() {
             <Route path=":transferId" element={<TransferDetailPage />} />
           </Route>
           <Route path="bao-cao" element={<TransactionReportPage />} />
+          <Route path="khoi-phuc-dang-nhap" element={<AdminLoginRecoveryPage />} />
+          <Route path="khoi-phuc-dang-nhap/:requestId" element={<AdminLoginRecoveryDetailPage />} />
           <Route path="thong-bao" element={<NotificationsPage />} />
           <Route path="cai-dat" element={<SettingsRedirect home="/quan-tri/tai-khoan" />} />
           <Route path="ho-so" element={<SettingsRedirect home="/quan-tri/tai-khoan" />} />

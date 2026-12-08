@@ -3,6 +3,15 @@ import { DataSource } from 'typeorm';
 import { createHash, randomUUID, randomInt } from 'node:crypto';
 
 type Claims = { sub: string; role: string; name?: string };
+type AccountStatus = 'ACTIVE' | 'FROZEN';
+type AuditRow = {
+  audit_id: string;
+  actor_id: string;
+  old_status: AccountStatus;
+  new_status: AccountStatus;
+  reason: string;
+  created_at: Date | string;
+};
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const vnd = /^[1-9][0-9]*$/;
 const iso = (d: Date | string) => new Date(d).toISOString();
@@ -37,14 +46,88 @@ export class AccountService {
     return {items:rows.map(accountDto),meta:{page,pageSize:size,totalItems:count,totalPages:count?Math.ceil(count/size):0}};
   }
   async get(id:string){ if(!uuid.test(id))throw new TypeError('accountId');const r=(await this.rows('SELECT * FROM accounts WHERE id=$1',[id]))[0];if(!r)throw new NotFoundException({code:'ACCOUNT_NOT_FOUND',message:'Không tìm thấy tài khoản'});return accountDto(r); }
-  async setStatus(id:string, actor:Claims, body:any, requestId:string) {
-    const status=body?.status, reason=typeof body?.reason==='string'?body.reason.normalize('NFC').trim():'';
-    if(Object.keys(body||{}).some(k=>!['status','reason'].includes(k))||!['ACTIVE','FROZEN'].includes(status)||[...reason].length<5||[...reason].length>500)throw new TypeError('status');
-    const runner=this.db.createQueryRunner();await runner.connect();await runner.startTransaction();try{
-      const r=(await runner.query('SELECT * FROM accounts WHERE id=$1 FOR UPDATE',[id]))[0];if(!r)throw new NotFoundException({code:'ACCOUNT_NOT_FOUND',message:'Không tìm thấy tài khoản'});
-      if(r.status!==status){await runner.query('UPDATE accounts SET status=$2,updated_at=now() WHERE id=$1',[id,status]);await runner.query('INSERT INTO account_audit(actor_id,account_id,old_status,new_status,reason,request_id) VALUES($1,$2,$3,$4,$5,$6)',[actor.sub,id,r.status,status,reason,requestId]);}
-      const out=(await runner.query('SELECT * FROM accounts WHERE id=$1',[id]))[0];await runner.commitTransaction();return accountDto(out);
-    }catch(e){await runner.rollbackTransaction();throw e}finally{await runner.release()}
+
+  async listStatusHistory(id: string, page: number) {
+    await this.get(id);
+    const pageSize = 20;
+    const [{ total_items: totalItems }] = await this.rows<{ total_items: number }>(
+      'SELECT count(*)::int AS total_items FROM account_audit WHERE account_id=$1',
+      [id],
+    );
+    const totalPages = Math.ceil(totalItems / pageSize);
+    const rows = page > totalPages ? [] : await this.rows<AuditRow>(
+      `SELECT audit_id, actor_id, old_status, new_status, reason, created_at
+        FROM account_audit WHERE account_id=$1
+        ORDER BY created_at DESC, audit_id DESC LIMIT $2 OFFSET $3`,
+      [id, pageSize, (page - 1) * pageSize],
+    );
+    const items = rows.map((row) => ({
+      id: row.audit_id,
+      actorId: row.actor_id,
+      oldStatus: row.old_status,
+      newStatus: row.new_status,
+      reason: row.reason,
+      createdAt: iso(row.created_at),
+    }));
+    return { items, meta: { page, pageSize, totalItems, totalPages } };
+  }
+
+  async setStatus(id: string, actor: Claims, body: any, requestId: string) {
+    const status = body?.status;
+    const reason = typeof body?.reason === 'string' ? body.reason.normalize('NFC').trim() : '';
+    if (Object.keys(body || {}).some((key) => !['status', 'reason'].includes(key))
+        || !['ACTIVE', 'FROZEN'].includes(status) || [...reason].length < 5 || [...reason].length > 500) {
+      throw new TypeError('status');
+    }
+
+    const runner = this.db.createQueryRunner();
+    try {
+      await runner.connect();
+      await runner.startTransaction();
+      const [account] = await runner.query('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [id]);
+      if (!account) throw new NotFoundException({ code: 'ACCOUNT_NOT_FOUND', message: 'Không tìm thấy tài khoản' });
+
+      let result = account;
+      if (account.status !== status) {
+        const update = await runner.query(
+          'UPDATE accounts SET status=$2,updated_at=now() WHERE id=$1 RETURNING *',
+          [id, status],
+          true,
+        );
+        [result] = update.records;
+        const [{ audit_id: eventId, created_at: changedAt }] = await runner.query(
+          `INSERT INTO account_audit(actor_id,account_id,old_status,new_status,reason,request_id)
+            VALUES($1,$2,$3,$4,$5,$6) RETURNING audit_id, created_at`,
+          [actor.sub, id, account.status, status, reason, requestId],
+        );
+        const event = {
+          eventId,
+          eventType: 'AccountStatusChanged',
+          schemaVersion: 1,
+          occurredAt: iso(changedAt),
+          producer: 'account',
+          correlationId: requestId,
+          payload: {
+            accountId: id,
+            recipientUserId: account.user_id,
+            accountNumberLastFour: String(account.account_number).trim().slice(-4),
+            oldStatus: account.status,
+            newStatus: status,
+            reason,
+          },
+        };
+        await runner.query('INSERT INTO outbox(event_id,type,version,payload) VALUES($1,$2,1,$3)',
+          [eventId, event.eventType, event]);
+      }
+      const updated = accountDto(result);
+      await runner.commitTransaction();
+      return updated;
+    } catch (error) {
+      if (runner.isTransactionActive) await runner.rollbackTransaction();
+      throw error;
+    } finally {
+      await runner.release();
+    }
   }
   async context(body:any) {
     const [from,to]=await Promise.all([this.rows('SELECT * FROM accounts WHERE id=$1',[body.fromAccountId]),this.rows('SELECT * FROM accounts WHERE account_number=$1',[body.toAccountNumber])]);
