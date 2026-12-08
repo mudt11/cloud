@@ -3,7 +3,6 @@ import { Link } from 'react-router';
 import { ApiError } from '../../shared/api/client';
 import type { Account } from '../../shared/api/contracts';
 import { useRetryAfter } from '../../shared/api/useRetryAfter';
-import { verifyMockSmartPin } from '../../shared/mocks/mock-smart-pin';
 import { useSession } from '../../shared/session/SessionProvider';
 import { PageState } from '../../shared/ui/PageState';
 import { getMyAccount } from '../accounts/account-api';
@@ -105,17 +104,14 @@ export function TransferPage() {
     }
   }
 
-  async function confirm(pin: string) {
-    if (!userId || !review || !accessToken) return false;
-    const verified = await verifyMockSmartPin(review.source.id, pin);
-    if (!verified) return false;
-    if (submitting.current || readTransferIntent(userId)) return true;
+  function confirm() {
+    if (!userId || !review || !accessToken || submitting.current
+        || Date.now() < blockedUntil.current || readTransferIntent(userId)) return;
 
     const next = beginTransferIntent(userId, review);
     setAutomaticCheckEnded(false);
     setIntent(next);
     void send(next);
-    return true;
   }
 
   async function checkStatus() {
@@ -249,6 +245,7 @@ export function TransferPage() {
             <TransferReviewPanel
               data={review}
               error={problem}
+              retrySeconds={retry.seconds}
               onEdit={() => {
                 setReviewing(false);
                 setProblem(undefined);

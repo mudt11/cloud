@@ -10,7 +10,7 @@ import { FormField } from '../../shared/ui/FormField';
 import { PageState } from '../../shared/ui/PageState';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
 import { AccountInformationForm } from './AccountInformationForm';
-import { getProfile, savePersonalization } from './auth-api';
+import { getProfile, saveDisplayName, savePersonalization } from './auth-api';
 
 type ProfileSection = 'ho-so' | 'thong-tin';
 
@@ -43,8 +43,10 @@ function ProfileForm({ profile, accessToken, onSave }: {
   const retry = useRetryAfter();
   const original = profileDraft(profile);
   const avatarChanged = draft.avatarDataUrl !== original.avatarDataUrl;
+  const preferredNameChanged = normalizeDisplayName(draft.preferredName) !== original.preferredName;
+  const displayNameChanged = normalizeDisplayName(draft.displayName) !== original.displayName;
   const changed = avatarChanged || personalFields.some(({ name }) => draft[name] !== original[name]);
-  const canSave = avatarChanged || personalFields.some(({ name }) => normalizeDisplayName(draft[name]) !== original[name]);
+  const canSave = displayNameChanged || preferredNameChanged || avatarChanged;
 
   function resetDraft() {
     setDraft(original);
@@ -88,11 +90,13 @@ function ProfileForm({ profile, accessToken, onSave }: {
 
     setSaving(true);
     try {
-      const updated = await savePersonalization(accessToken, {
-        displayName: draft.displayName,
-        preferredName: draft.preferredName,
-        avatarDataUrl: draft.avatarDataUrl || null,
-      });
+      const updated = preferredNameChanged || avatarChanged
+        ? await savePersonalization(accessToken, {
+          displayName: draft.displayName,
+          preferredName: draft.preferredName,
+          avatarDataUrl: draft.avatarDataUrl || null,
+        })
+        : await saveDisplayName(accessToken, draft.displayName);
       setDraft(profileDraft(updated));
       onSave(updated);
       setSaved(true);

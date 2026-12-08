@@ -9,6 +9,7 @@ const noQuery=(req:any)=>{const key=Object.keys(req.query||{})[0];if(key)throw n
 const exact=(b:any,keys:string[])=>{if(!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).length!==keys.length||Object.keys(b).some(k=>!keys.includes(k)))throw fail('body')};
 const uuidField=(v:any,k:string)=>{if(typeof v!=='string'||!id.test(v))throw fail(k)};
 const lookupCounts=new Map<string,{start:number,count:number}>();
+type AdminRequest = Request & { user: { sub: string }; requestId: string };
 
 @Controller()
 export class AccountController {
@@ -20,6 +21,24 @@ export class AccountController {
   @Get('accounts/lookup') @UseGuards(AuthGuard) async lookup(@Query() q:any,@Req() req:any){requireRole(req,'CUSTOMER');if(Object.keys(q).length!==1||!/^\d{10}$/.test(q.number||''))throw fail('number');const key=req.user.sub,now=Date.now(),e=lookupCounts.get(key);if(!e||now-e.start>=60000)lookupCounts.set(key,{start:now,count:1});else if(e.count>=30)throw new HttpException({code:'RATE_LIMITED',message:'Vượt quá giới hạn tần suất yêu cầu'},429);else e.count++;return {data:await this.svc.lookup(q.number),requestId:req.requestId}}
   @Get('admin/accounts') @UseGuards(AuthGuard) async list(@Query() q:any,@Req() req:any){requireRole(req,'ADMIN');this.rate(req.user.sub);if(Object.keys(q).some(k=>!['page','pageSize','accountNumber','userId','status'].includes(k)))throw fail('query');try{const out=await this.svc.list(q);return {data:{items:out.items},meta:out.meta,requestId:req.requestId}}catch(e){if(e instanceof TypeError)throw fail(e.message);throw e}}
   @Get('admin/accounts/:id') @UseGuards(AuthGuard) async get(@Param('id') id:string,@Req() req:any){requireRole(req,'ADMIN');this.rate(req.user.sub);noQuery(req);uuidField(id,'accountId');try{return {data:await this.svc.get(id),requestId:req.requestId}}catch(e){if(e instanceof TypeError)throw fail(e.message);throw e}}
+
+  @Get('admin/accounts/:id/audit')
+  @UseGuards(AuthGuard)
+  async audit(@Param('id') id: string, @Query() query: Record<string, unknown>, @Req() req: AdminRequest) {
+    requireRole(req, 'ADMIN');
+    this.rate(req.user.sub);
+    uuidField(id, 'accountId');
+    if (Object.keys(query).some((key) => key !== 'page')) throw fail('query');
+
+    const rawPage = query.page ?? '1';
+    if (typeof rawPage !== 'string' || !/^[1-9][0-9]*$/.test(rawPage)) throw fail('page');
+    const page = Number(rawPage);
+    if (!Number.isSafeInteger(page)) throw fail('page');
+
+    const { items, meta } = await this.svc.listStatusHistory(id, page);
+    return { data: { items }, meta, requestId: req.requestId };
+  }
+
   @Patch('admin/accounts/:id/status') @UseGuards(AuthGuard) async status(@Param('id') id:string,@Body() b:any,@Req() req:any){requireRole(req,'ADMIN');this.rate(req.user.sub);noQuery(req);uuidField(id,'accountId');try{return {data:await this.svc.setStatus(id,req.user,b,req.requestId),requestId:req.requestId}}catch(e){if(e instanceof TypeError)throw fail(e.message);throw e}}
 }
 

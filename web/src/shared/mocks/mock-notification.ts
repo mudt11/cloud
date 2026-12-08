@@ -1,4 +1,4 @@
-import type { ApiErrorEnvelope, BankNotification, NotificationListResponse, Transfer } from '../api/contracts';
+import type { ApiErrorEnvelope, BankNotification, NotificationListResponse, Transfer, TransferNotification } from '../api/contracts';
 import { formatVnd } from '../format/format-vnd';
 
 const listFields = new Set(['page', 'pageSize', 'unreadOnly']);
@@ -10,7 +10,7 @@ export function recordMockTransferNotifications(transfer: Transfer, recipientUse
   const createdAt = transfer.committedAt;
   const amount = formatVnd(transfer.amount);
 
-  function record(userId: string, direction: BankNotification['direction'], message: string) {
+  function record(userId: string, direction: TransferNotification['direction'], message: string) {
     const mailbox = mailboxes.get(userId) ?? new Map<string, BankNotification>();
     if (mailbox.has(transfer.id)) return;
 

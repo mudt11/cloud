@@ -20,16 +20,28 @@ export class NotificationService {
   ) {}
 
   private toDto(entity: NotificationEntity): NotificationResponseDto {
-    return {
+    const shared = {
       id: entity.id,
-      transferId: entity.transferId,
       type: entity.type,
-      direction: entity.direction,
-      amount: entity.amount,
-      currency: entity.currency,
       message: entity.message,
       createdAt: entity.createdAt.toISOString(),
       readAt: entity.readAt ? entity.readAt.toISOString() : null,
+    };
+    if (entity.type === 'ACCOUNT_STATUS_CHANGED') {
+      return {
+        ...shared,
+        accountId: entity.accountId ?? undefined,
+        accountNumberLastFour: entity.accountNumberLastFour ?? undefined,
+        accountStatus: entity.accountStatus ?? undefined,
+        reason: entity.reason ?? undefined,
+      };
+    }
+    return {
+      ...shared,
+      transferId: entity.transferId ?? undefined,
+      direction: entity.direction ?? undefined,
+      amount: entity.amount ?? undefined,
+      currency: entity.currency,
     };
   }
 

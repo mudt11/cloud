@@ -8,8 +8,8 @@ export function LoginPage() {
   const { expired, signIn } = useSession();
   const location = useLocation();
   const navigate = useNavigate();
-  const registration = location.state as { registeredEmail?: string } | null;
-  const registeredEmail = registration?.registeredEmail;
+  const loginState = location.state as { registeredEmail?: string; passwordRecovered?: boolean } | null;
+  const registeredEmail = loginState?.registeredEmail;
 
   return (
     <section className="identity-view">
@@ -21,6 +21,9 @@ export function LoginPage() {
         </RequestNotice>
       )}
       {expired && <RequestNotice tone="error">Phiên đã hết hạn. Vui lòng đăng nhập lại.</RequestNotice>}
+      {loginState?.passwordRecovered && (
+        <RequestNotice tone="success">Đã mở khóa. Hãy đăng nhập bằng mật khẩu mới.</RequestNotice>
+      )}
       <AuthForm
         mode="login"
         initialEmail={registeredEmail}
@@ -30,6 +33,7 @@ export function LoginPage() {
           navigate(destinationForRole(result.user.role), { replace: true });
         }}
       />
+      <p className="identity-footer"><Link to="/mo-khoa-dang-nhap">Yêu cầu mở khóa đăng nhập</Link></p>
       <p className="identity-footer">Chưa có tài khoản? <Link to="/dang-ky">Đăng ký</Link></p>
     </section>
   );

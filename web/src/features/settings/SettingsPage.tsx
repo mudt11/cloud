@@ -6,7 +6,7 @@ import { ProfilePage } from '../auth/ProfilePage';
 import { AppearanceSettings } from './AppearanceSettings';
 import type { AppearancePreferences } from './AppearanceSettings';
 import { ChangePassword } from './ChangePassword';
-import { SmartPinChange } from './SmartPinChange';
+import { LockLogin } from './LockLogin';
 
 const tabs = [
   { id: 'ho-so', label: 'Hồ sơ cá nhân', icon: UserRound },
@@ -31,13 +31,13 @@ interface SettingsPageProps extends NotificationPreferences {
   saveAppearance: (value: AppearancePreferences) => boolean;
 }
 
-function SecuritySettings({ isCustomer }: { isCustomer: boolean }) {
-  const { signOut } = useSession();
+function SecuritySettings() {
+  const { session, signOut } = useSession();
 
   return (
     <div className="profile-content">
       <ChangePassword />
-      {isCustomer && <SmartPinChange />}
+      {session?.user.role === 'CUSTOMER' && <LockLogin />}
       <section className="profile-card" aria-labelledby="session-settings-title">
         <h2 id="session-settings-title">Phiên đăng nhập hiện tại</h2>
         <div className="settings-row">
@@ -130,7 +130,7 @@ export function SettingsPage({ selectedTab, onSelectTab, onClose, appearance, sa
           {(activeTab.id === 'ho-so' || activeTab.id === 'thong-tin') && (
             <ProfilePage section={activeTab.id} />
           )}
-          {activeTab.id === 'bao-mat' && <SecuritySettings isCustomer={isCustomer} />}
+          {activeTab.id === 'bao-mat' && <SecuritySettings />}
           {activeTab.id === 'he-thong' && <SystemSettings {...preferences} />}
           {activeTab.id === 'giao-dien' && <AppearanceSettings preference={appearance} onSave={saveAppearance} />}
         </div>

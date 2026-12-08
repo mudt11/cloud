@@ -1,14 +1,17 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
+import type { EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import * as amqplib from 'amqplib';
 import {
   RabbitMqService,
   TRANSFER_POSTED_ROUTING_KEY,
+  ACCOUNT_STATUS_CHANGED_ROUTING_KEY,
   RETRY_DELAYS_MS,
 } from '../rabbitmq.service';
-import { TransferPostedEvent } from '../events/transfer-posted.event';
+import type { TransferPostedEvent } from '../events/transfer-posted.event';
+import type { AccountStatusChangedEvent } from '../events/account-status-changed.event';
 import { NotificationEntity } from '../../notifications/entities/notification.entity';
 import { ConsumerInboxEntity } from '../../common/entities/consumer-inbox.entity';
 
@@ -16,15 +19,22 @@ export const NOTIFICATION_QUEUE = 'notification.inbox.v1';
 export const NOTIFICATION_DLQ = 'notification.inbox.dlq.v1';
 export const NOTIFICATION_RETRY_QUEUE = `${NOTIFICATION_QUEUE}.retry`;
 const CONSUMER_NAME = 'notification-inbox';
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const accountStatuses = ['ACTIVE', 'FROZEN'];
+type InboxEvent = TransferPostedEvent | AccountStatusChangedEvent;
+
+function isUuid(value: unknown): boolean {
+  return typeof value === 'string' && uuid.test(value);
+}
 
 export class PermanentConsumerError extends Error {}
 
 /**
  * Notification Consumer — Tài liệu 06 E01, E02 & N01
  *
- * - Exchange bank.events.v1, routing key transfer.posted.v1
+ * - Exchange bank.events.v1, routing keys transfer.posted.v1 and account.status.changed.v1
  * - Queue notification.inbox.v1, DLQ notification.inbox.dlq.v1
- * - Trong cùng 1 DB transaction: chèn consumer_inbox + tạo 2 thông báo OUTGOING và INCOMING
+ * - Trong cùng một DB transaction: chèn consumer_inbox và tạo thông báo của sự kiện
  * - Lỗi tạm thời: retry sau 5, 15, 30, 60, 120s (tổng 6 lần) rồi mới vào DLQ
  */
 @Injectable()
@@ -53,6 +63,7 @@ export class NotificationInboxConsumer implements OnModuleInit {
         NOTIFICATION_QUEUE,
         NOTIFICATION_DLQ,
         TRANSFER_POSTED_ROUTING_KEY,
+        ACCOUNT_STATUS_CHANGED_ROUTING_KEY,
       );
       const channel = this.rabbitMqService.getChannel();
       if (!channel) {
@@ -77,11 +88,11 @@ export class NotificationInboxConsumer implements OnModuleInit {
     msg: amqplib.ConsumeMessage,
     channel: amqplib.ConfirmChannel,
   ): Promise<void> {
-    let event: TransferPostedEvent;
+    let event: InboxEvent;
     try {
-      event = JSON.parse(msg.content.toString('utf8')) as TransferPostedEvent;
+      event = JSON.parse(msg.content.toString('utf8')) as InboxEvent;
     } catch (err) {
-      this.logger.error('Invalid JSON in TransferPosted message -> DLQ', err);
+      this.logger.error('Invalid JSON in notification event -> DLQ', err);
       channel.nack(msg, false, false);
       return;
     }
@@ -139,7 +150,7 @@ export class NotificationInboxConsumer implements OnModuleInit {
     }
   }
 
-  validateEvent(event: TransferPostedEvent): void {
+  validateEvent(event: InboxEvent): void {
     if (!event || typeof event !== 'object') {
       throw new PermanentConsumerError('Event body must be an object');
     }
@@ -148,11 +159,20 @@ export class NotificationInboxConsumer implements OnModuleInit {
         `Unsupported schemaVersion=${String(event.schemaVersion)}`,
       );
     }
-    if (event.eventType !== 'TransferPosted') {
-      throw new PermanentConsumerError(
-        `Unexpected eventType=${String(event.eventType)}`,
-      );
+    if (event.eventType === 'AccountStatusChanged') {
+      const payload = event.payload;
+      const reasonLength = typeof payload?.reason === 'string' ? [...payload.reason.trim()].length : 0;
+      if (!isUuid(event.eventId) || !payload
+          || !isUuid(payload.accountId) || !isUuid(payload.recipientUserId)
+          || typeof payload.accountNumberLastFour !== 'string' || !/^[0-9]{4}$/.test(payload.accountNumberLastFour)
+          || !accountStatuses.includes(payload.oldStatus) || !accountStatuses.includes(payload.newStatus)
+          || payload.oldStatus === payload.newStatus || reasonLength < 5 || reasonLength > 500
+          || typeof event.occurredAt !== 'string' || !Number.isFinite(Date.parse(event.occurredAt))) {
+        throw new PermanentConsumerError('Invalid AccountStatusChanged fields');
+      }
+      return;
     }
+    if (event.eventType !== 'TransferPosted') throw new PermanentConsumerError('Unexpected notification event type');
     if (
       !event.eventId ||
       !event.payload ||
@@ -165,11 +185,11 @@ export class NotificationInboxConsumer implements OnModuleInit {
     }
   }
 
-  async handleEvent(event: TransferPostedEvent): Promise<void> {
-    const { eventId, payload } = event;
+  async handleEvent(event: InboxEvent): Promise<void> {
+    const { eventId } = event;
 
-    await this.dataSource.transaction(async (manager) => {
-      // 1. Ghi consumer_inbox idempotent trong cùng transaction với 2 thông báo
+    const inserted = await this.dataSource.transaction(async (manager) => {
+      // Ghi consumer_inbox và thông báo trong cùng một transaction.
       const inboxInsert = await manager
         .createQueryBuilder()
         .insert()
@@ -187,10 +207,43 @@ export class NotificationInboxConsumer implements OnModuleInit {
 
       if (alreadyExists) {
         this.logger.log(`[E02] Duplicate event ${eventId} — skipped`);
-        return;
+        return false;
       }
 
-      const outgoing = manager.create(NotificationEntity, {
+      const notifications = this.createNotifications(manager, event);
+      await manager
+        .createQueryBuilder()
+        .insert()
+        .into(NotificationEntity)
+        .values(notifications)
+        .orIgnore()
+        .execute();
+      return true;
+    });
+    if (inserted) this.logger.log(`[Notification] Processed ${event.eventType} event=${eventId}`);
+  }
+
+  private createNotifications(manager: EntityManager, event: InboxEvent) {
+    if (event.eventType === 'AccountStatusChanged') {
+      const { payload } = event;
+      return [manager.create(NotificationEntity, {
+        id: randomUUID(),
+        eventId: event.eventId,
+        recipientUserId: payload.recipientUserId,
+        type: 'ACCOUNT_STATUS_CHANGED',
+        accountId: payload.accountId,
+        accountNumberLastFour: payload.accountNumberLastFour,
+        accountStatus: payload.newStatus,
+        reason: payload.reason.trim(),
+        message: payload.newStatus === 'FROZEN' ? 'Tài khoản VND đã bị khóa' : 'Tài khoản VND đã được mở khóa',
+        createdAt: new Date(event.occurredAt),
+        readAt: null,
+      })];
+    }
+
+    const { eventId, payload } = event;
+    return [
+      manager.create(NotificationEntity, {
         id: randomUUID(),
         eventId,
         recipientUserId: payload.fromUserId,
@@ -205,9 +258,8 @@ export class NotificationInboxConsumer implements OnModuleInit {
           payload.toAccountNumber,
         ),
         readAt: null,
-      });
-
-      const incoming = manager.create(NotificationEntity, {
+      }),
+      manager.create(NotificationEntity, {
         id: randomUUID(),
         eventId,
         recipientUserId: payload.toUserId,
@@ -222,20 +274,8 @@ export class NotificationInboxConsumer implements OnModuleInit {
           payload.fromAccountNumber,
         ),
         readAt: null,
-      });
-
-      await manager
-        .createQueryBuilder()
-        .insert()
-        .into(NotificationEntity)
-        .values([outgoing, incoming])
-        .orIgnore()
-        .execute();
-
-      this.logger.log(
-        `[Notification] Created OUTGOING+INCOMING for transferId=${payload.transferId} (event=${eventId})`,
-      );
-    });
+      }),
+    ];
   }
 
   private formatVnd(amount: string): string {

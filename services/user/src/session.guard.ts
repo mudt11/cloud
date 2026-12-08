@@ -1,20 +1,48 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
-import { createPublicKey } from 'node:crypto';
-import { jwtVerify } from 'jose';
+import { CanActivate, ExecutionContext, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { createLocalJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import type { Request } from 'express';
+import { AuthService } from './auth.service';
+
+export type SessionRequest = Request & {
+  user: { sub: string; role: 'CUSTOMER' | 'ADMIN'; sv: number };
+  requestId: string;
+};
+
+const userIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 @Injectable()
 export class SessionGuard implements CanActivate {
+  private keys?: ReturnType<typeof createLocalJWKSet>;
+
+  constructor(private readonly authService: AuthService) {}
+
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const req = context.switchToHttp().getRequest();
+    const req = context.switchToHttp().getRequest<SessionRequest>();
     const auth = req.headers.authorization;
-    if (typeof auth !== 'string' || !auth.startsWith('Bearer ')) throw new UnauthorizedException({ code: 'UNAUTHENTICATED', message: 'Cần Bearer token' });
+    const unavailable = () => new ServiceUnavailableException({ code: 'SERVICE_UNAVAILABLE', message: 'Không thể kiểm tra phiên đăng nhập' });
+    const unauthenticated = () => new UnauthorizedException({ code: 'UNAUTHENTICATED', message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hiệu lực' });
+    if (typeof auth !== 'string' || !auth.startsWith('Bearer ')) throw unauthenticated();
+    this.keys ??= createLocalJWKSet(this.authService.jwks());
+    let payload: JWTPayload;
     try {
-      const keyText = process.env.JWT_PRIVATE_KEY;
-      if (!keyText) throw new Error('key unavailable');
-      const { payload } = await jwtVerify(auth.slice(7), createPublicKey(keyText.replace(/\\n/g, '\n')), { algorithms: ['RS256'], issuer: 'mini-bank-user', audience: 'mini-bank-api', clockTolerance: 30 });
-      if (!payload.sub || !['CUSTOMER', 'ADMIN'].includes(String(payload.role))) throw new Error('claims');
-      req.user = payload;
-      return true;
-    } catch { throw new UnauthorizedException({ code: 'UNAUTHENTICATED', message: 'Access token không hợp lệ hoặc đã hết hạn' }); }
+      ({ payload } = await jwtVerify(auth.slice(7), this.keys, {
+        algorithms: ['RS256'], issuer: 'mini-bank-user', audience: 'mini-bank-api', clockTolerance: 30,
+        requiredClaims: ['exp', 'sub'],
+      }));
+    } catch {
+      throw unauthenticated();
+    }
+    const { sub, role } = payload;
+    // Tokens issued before the login-lock migration belong to the initial session version.
+    const sv = payload.sv === undefined ? 0 : payload.sv;
+    if (!sub || !userIdPattern.test(sub) || (role !== 'CUSTOMER' && role !== 'ADMIN')
+        || typeof sv !== 'number' || !Number.isInteger(sv) || sv < 0 || sv > 2_147_483_647) {
+      throw unauthenticated();
+    }
+
+    const active = await this.authService.sessionIsActive(sub, role, sv).catch(() => { throw unavailable(); });
+    if (!active) throw unauthenticated();
+    req.user = { sub, role, sv };
+    return true;
   }
 }

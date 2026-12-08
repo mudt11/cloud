@@ -117,6 +117,7 @@ export class JwtAuthGuard implements CanActivate {
         );
       }
 
+      await this.checkSession(authHeader);
       request.user = {
         sub: payload.sub,
         role: role as 'CUSTOMER' | 'ADMIN',
@@ -156,5 +157,23 @@ export class JwtAuthGuard implements CanActivate {
         'Access token không hợp lệ hoặc đã hết hạn',
       );
     }
+  }
+
+  private async checkSession(authorization: string) {
+    const unavailable = () => new ServiceUnavailableException('Không thể kiểm tra phiên với User Service');
+    let status: number;
+    try {
+      status = (await fetch(new URL('./session/check', this.jwksUrl), {
+        headers: { authorization },
+        signal: AbortSignal.timeout(2_000),
+        redirect: 'error',
+        cache: 'no-store',
+      })).status;
+    } catch {
+      throw unavailable();
+    }
+
+    if (status === 401) throw new UnauthenticatedException('Phiên đăng nhập đã hết hiệu lực');
+    if (status !== 204) throw unavailable();
   }
 }

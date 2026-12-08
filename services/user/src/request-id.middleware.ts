@@ -2,6 +2,24 @@ import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const defaultUserBodyLimit = 16 * 1024;
+export const personalizationBodyLimit = 700 * 1024;
+
+export function userBodyLimit(req: Pick<Request, 'method' | 'path'>) {
+  // Base64 expands the 512 KiB image, so leave space for the JSON fields as well.
+  return req.method === 'PATCH' && /^\/api\/v1\/users\/me\/personalization\/?$/i.test(req.path)
+    ? personalizationBodyLimit
+    : defaultUserBodyLimit;
+}
+
+export function sendPayloadTooLarge(req: Request, res: Response) {
+  const limitKiB = userBodyLimit(req) / 1024;
+  res.status(413).json({
+    error: { code: 'PAYLOAD_TOO_LARGE', message: `Kích thước dữ liệu vượt quá giới hạn ${limitKiB} KiB`, details: [] },
+    requestId: res.getHeader('X-Request-Id'),
+  });
+}
+
 export class RequestIdMiddleware {
   use(req: Request, res: Response, next: NextFunction) {
     const supplied = req.header('X-Request-Id');
@@ -25,8 +43,8 @@ export class RequestIdMiddleware {
         res.status(415).json({ error: { code: 'UNSUPPORTED_MEDIA_TYPE', message: 'Content-Type phải là application/json', details: [] }, requestId: id });
         return;
       }
-      if (length > 16_384) {
-        res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Kích thước dữ liệu vượt quá giới hạn 16 KiB', details: [] }, requestId: id });
+      if (length > userBodyLimit(req)) {
+        sendPayloadTooLarge(req, res);
         return;
       }
     }

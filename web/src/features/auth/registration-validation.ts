@@ -11,7 +11,6 @@ export type AccountInformationField = keyof typeof profileUpdateLimits | 'email'
 export interface RegistrationDraft {
   phoneNumber: string;
   email: string;
-  acceptTerms: boolean;
   identityNumber: string;
   fullName: string;
   dateOfBirth: string;
@@ -35,12 +34,11 @@ export interface RegistrationDraft {
 
 export type RegistrationField = keyof RegistrationDraft | 'otp';
 export type RegistrationErrors = Partial<Record<RegistrationField, string>>;
-export type RegistrationTextField = Exclude<keyof RegistrationDraft, 'acceptTerms'>;
+export type RegistrationTextField = keyof RegistrationDraft;
 
 export const emptyRegistration: RegistrationDraft = {
   phoneNumber: '',
   email: '',
-  acceptTerms: false,
   identityNumber: '',
   fullName: '',
   dateOfBirth: '',
@@ -85,7 +83,6 @@ export function validateRegistrationContact(draft: RegistrationDraft): Registrat
       ? undefined
       : 'Nhập số điện thoại Việt Nam hợp lệ, ví dụ 0912345678.',
     email: validateUserField('email', draft.email, 'register'),
-    acceptTerms: draft.acceptTerms ? undefined : 'Xác nhận điều khoản để tiếp tục.',
   };
 }
 
@@ -181,13 +178,13 @@ export function registrationRequest(draft: RegistrationDraft): RegisterInput {
     email: normalizeEmail(draft.email),
     password: draft.password,
     displayName: normalizeDisplayName(draft.fullName),
+    identityNumber: draft.identityNumber.trim(),
     profileDetails: {
       fullName: normalizeDisplayName(draft.fullName),
       phoneNumber: normalizeRegistrationPhone(draft.phoneNumber) ?? '',
       dateOfBirth: draft.dateOfBirth,
       gender: draft.gender,
       nationality: draft.nationality.trim(),
-      identityLastFour: draft.identityNumber.trim().slice(-4),
       contactAddress: contactAddress(draft),
       province: draft.province,
       ward: draft.ward.trim(),

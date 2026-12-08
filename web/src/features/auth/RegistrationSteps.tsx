@@ -5,8 +5,6 @@ import { ApiError } from '../../shared/api/client';
 import type { RegisterInput } from '../../shared/api/contracts';
 import { useRetryAfter } from '../../shared/api/useRetryAfter';
 import { normalizeEmail } from '../../shared/api/user-validation';
-import { checkMockRegistrationOtp, issueMockRegistrationOtp } from '../../shared/mocks/mock-registration';
-import type { MockRegistrationOtp } from '../../shared/mocks/mock-registration';
 import { FormField } from '../../shared/ui/FormField';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
 import {
@@ -14,7 +12,6 @@ import {
   maskRegistrationIdentity,
   normalizeRegistrationPhone,
   otherOccupationOption,
-  registrationContactKey,
   registrationRequest,
   validateRegistrationContact,
   validateRegistrationIdentity,
@@ -26,7 +23,7 @@ import { vietnamProvinces } from './vietnam-provinces';
 
 const steps = ['Liên hệ', 'Định danh', 'Cá nhân', 'Bảo mật', 'Hoàn tất'] as const;
 const titles = [
-  'Xác thực thông tin liên hệ',
+  'Thông tin liên hệ',
   'Nhập số căn cước',
   'Thông tin cá nhân',
   'Thiết lập bảo mật',
@@ -51,10 +48,6 @@ function validateStep(step: number, draft: RegistrationDraft): RegistrationError
     case 3: return validateRegistrationPassword(draft);
     default: return {};
   }
-}
-
-function validateOtpFormat(value: string) {
-  return /^[0-9]{6}$/.test(value.trim()) ? undefined : 'Nhập đủ 6 chữ số của mã OTP.';
 }
 
 interface RegistrationReviewProps {
@@ -126,9 +119,6 @@ export function RegistrationSteps({ submit }: { submit: (input: RegisterInput) =
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<RegistrationDraft>(emptyRegistration);
   const [errors, setErrors] = useState<RegistrationErrors>({});
-  const [challenge, setChallenge] = useState<MockRegistrationOtp>();
-  const [verifiedContact, setVerifiedContact] = useState('');
-  const [otp, setOtp] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -137,8 +127,6 @@ export function RegistrationSteps({ submit }: { submit: (input: RegisterInput) =
   const formRef = useRef<HTMLFormElement>(null);
   const retry = useRetryAfter();
 
-  const contactKey = registrationContactKey(draft);
-  const contactVerified = Boolean(verifiedContact) && verifiedContact === contactKey;
   const isLastStep = step === steps.length - 1;
 
   useEffect(() => {
@@ -148,24 +136,16 @@ export function RegistrationSteps({ submit }: { submit: (input: RegisterInput) =
 
   function change<K extends keyof RegistrationDraft>(field: K, value: RegistrationDraft[K]) {
     const next = { ...draft, [field]: value };
-    const contactChanged = (field === 'phoneNumber' || field === 'email')
-      && registrationContactKey(next) !== contactKey;
     const validation = validateStep(step, next);
 
     setDraft(next);
     setErrors((current) => ({
       ...current,
       [field]: current[field] ? validation[field] : undefined,
-      otp: contactChanged ? undefined : current.otp,
       ...(field === 'occupation' && next.occupation !== otherOccupationOption ? { otherOccupation: undefined } : {}),
       ...(field === 'password' && current.confirmPassword ? { confirmPassword: validation.confirmPassword } : {}),
     }));
     if (problem && !retry.seconds) setProblem('');
-    if (contactChanged) {
-      setChallenge(undefined);
-      setOtp('');
-      setVerifiedContact('');
-    }
   }
 
   function showFieldError(field: RegistrationField, message: string | undefined) {
@@ -188,67 +168,9 @@ export function RegistrationSteps({ submit }: { submit: (input: RegisterInput) =
     });
   }
 
-  function sendOtp() {
-    const contactErrors = validateRegistrationContact(draft);
-    if (hasErrors(contactErrors)) {
-      showErrors(contactErrors);
-      return;
-    }
-
-    setChallenge(issueMockRegistrationOtp());
-    setOtp('');
-    showErrors({});
-    window.requestAnimationFrame(() => {
-      const input = formRef.current?.elements.namedItem('otp');
-      if (input instanceof HTMLElement) input.focus();
-    });
-  }
-
-  function proceedFromContact() {
-    const contactErrors = validateRegistrationContact(draft);
-    if (hasErrors(contactErrors)) {
-      showErrors(contactErrors);
-      return;
-    }
-
-    if (!contactVerified) {
-      if (!challenge) {
-        showErrors({ otp: 'Chọn Gửi mã OTP để xác thực thông tin liên hệ.' });
-        return;
-      }
-
-      const formatError = validateOtpFormat(otp);
-      if (formatError) {
-        showErrors({ otp: formatError });
-        return;
-      }
-
-      const result = checkMockRegistrationOtp(challenge, otp.trim());
-      if (result !== 'verified') {
-        showErrors({
-          otp: result === 'expired'
-            ? 'Mã OTP đã hết hạn. Chọn Gửi lại mã.'
-            : 'Mã OTP chưa đúng. Kiểm tra lại mã 6 chữ số.',
-        });
-        return;
-      }
-
-      setVerifiedContact(contactKey);
-      setChallenge(undefined);
-      setOtp('');
-    }
-
-    moveTo(1);
-  }
-
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting || (isLastStep && retry.seconds)) return;
-
-    if (step === 0) {
-      proceedFromContact();
-      return;
-    }
 
     if (!isLastStep) {
       const nextErrors = validateStep(step, draft);
@@ -266,8 +188,15 @@ export function RegistrationSteps({ submit }: { submit: (input: RegisterInput) =
         moveTo(0);
         showErrors({ email: 'Email này đã được đăng ký. Hãy dùng email khác hoặc chọn Đăng nhập.' });
       } else {
-        if (error instanceof ApiError && error.retryAfterSeconds) retry.start(error.retryAfterSeconds);
-        setProblem(error instanceof ApiError ? error.message : 'Chưa tạo được tài khoản. Vui lòng thử lại.');
+        const identityError = error instanceof ApiError && error.details.find(({ field }) =>
+          field === 'phoneNumber' || field === 'identityNumber');
+        if (identityError) {
+          moveTo(identityError.field === 'identityNumber' ? 1 : 0);
+          showErrors({ [identityError.field]: identityError.message });
+        } else {
+          if (error instanceof ApiError && error.retryAfterSeconds) retry.start(error.retryAfterSeconds);
+          setProblem(error instanceof ApiError ? error.message : 'Chưa tạo được tài khoản. Vui lòng thử lại.');
+        }
       }
     } finally {
       setSubmitting(false);
@@ -366,60 +295,12 @@ export function RegistrationSteps({ submit }: { submit: (input: RegisterInput) =
               type: 'email', inputMode: 'email', autoComplete: 'email', placeholder: 'ten@example.test',
             })}
             <div className="registration-agreement">
-              <label className="registration-checkbox">
-                <input
-                  type="checkbox"
-                  name="acceptTerms"
-                  checked={draft.acceptTerms}
-                  required
-                  aria-invalid={errors.acceptTerms ? true : undefined}
-                  aria-describedby={errors.acceptTerms ? 'registration-terms-error' : undefined}
-                  onBlur={() => showFieldError('acceptTerms', validateRegistrationContact(draft).acceptTerms)}
-                  onChange={(event) => change('acceptTerms', event.target.checked)}
-                />
-                <span>Tôi đồng ý với điều khoản sử dụng và chính sách dữ liệu mô phỏng.</span>
-              </label>
-              {errors.acceptTerms && <p className="field-message field-message--error" id="registration-terms-error">{errors.acceptTerms}</p>}
               <details className="registration-optional">
                 <summary>Xem điều khoản và chính sách dữ liệu</summary>
-                <p>MiniBank là đồ án mô phỏng. Hãy dùng thông tin mẫu khi đăng ký. Email và mật khẩu dùng để đăng nhập bản demo. Thông tin bổ sung chỉ dùng trong lần đăng ký này.</p>
+                <p>Email và mật khẩu dùng để đăng nhập. Thông tin đăng ký được lưu trong hồ sơ MiniBank của bạn.</p>
               </details>
             </div>
 
-            {contactVerified ? (
-              <RequestNotice tone="success">Thông tin liên hệ đã được xác thực trong bản mô phỏng.</RequestNotice>
-            ) : (
-              <div className="registration-otp">
-                <button type="button" className="secondary-button" onClick={sendOtp}>
-                  {challenge ? 'Gửi lại mã' : 'Gửi mã OTP'}
-                </button>
-                {challenge && (
-                  <>
-                    <p className="registration-otp-code" role="status">
-                      Mã OTP mô phỏng <strong>{challenge.code}</strong>
-                    </p>
-                    <FormField
-                      label="Mã OTP"
-                      name="otp"
-                      value={otp}
-                      error={errors.otp}
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      placeholder="Nhập 6 chữ số"
-                      required
-                      onBlur={() => showFieldError('otp', validateOtpFormat(otp))}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setOtp(value);
-                        setErrors((current) => ({ ...current, otp: current.otp ? validateOtpFormat(value) : undefined }));
-                      }}
-                    />
-                  </>
-                )}
-                {!challenge && errors.otp && <p className="field-message field-message--error" role="alert">{errors.otp}</p>}
-              </div>
-            )}
           </>
         )}
 

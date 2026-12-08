@@ -2,18 +2,26 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useOutlet } from 'react-router';
 import { uuidInputPattern } from '../../shared/api/contracts';
-import type { Account, AccountListQuery, PaginatedResponse } from '../../shared/api/contracts';
+import type { Account, AccountListQuery, AdminLoginStatus, PaginatedResponse } from '../../shared/api/contracts';
 import { formatVnd } from '../../shared/format/format-vnd';
 import { useSession } from '../../shared/session/SessionProvider';
 import { FormField } from '../../shared/ui/FormField';
 import { PageState } from '../../shared/ui/PageState';
 import { listAdminAccounts } from './account-api';
+import { getAdminLoginStatuses } from '../auth/auth-api';
 import './admin-accounts.css';
 
 export function AccountStatusBadge({ status }: { status: Account['status'] }) {
   const active = status === 'ACTIVE';
   return <span className={'history-status history-status--' + (active ? 'succeeded' : 'rejected')}>
-    {active ? 'Hoạt động' : 'Bị khóa'}
+    {active ? 'Cho phép giao dịch' : 'Đã khóa giao dịch'}
+  </span>;
+}
+
+export function LoginStatusBadge({ status }: { status: AdminLoginStatus | undefined }) {
+  if (!status) return <span>Chưa xác định</span>;
+  return <span className={'history-status history-status--' + (status.loginLockedAt ? 'rejected' : 'succeeded')}>
+    {status.loginLockedAt ? 'Đã khóa đăng nhập' : 'Có thể đăng nhập'}
   </span>;
 }
 
@@ -27,17 +35,27 @@ export function AdminAccountsPage() {
   const [draft, setDraft] = useState({ accountNumber: '', userId: '', status: '' });
   const [query, setQuery] = useState<AccountListQuery>({ page: 1 });
   const [result, setResult] = useState<{ query: AccountListQuery; view: ListView }>();
+  const [loginStatuses, setLoginStatuses] = useState<AdminLoginStatus[]>([]);
+  const [statusError, setStatusError] = useState('');
   const view = result?.query === query ? result.view : undefined;
 
   useEffect(() => {
     if (!token || showingDetail) return;
     let active = true;
+    setLoginStatuses([]);
+    setStatusError('');
     listAdminAccounts(token, query).then(
-      (data) => {
+      async (data) => {
         if (!active) return;
         const last = Math.max(1, data.meta.totalPages);
         if (data.meta.page > last) setQuery({ ...query, page: last });
         else setResult({ query, view: { data } });
+        try {
+          const statuses = await getAdminLoginStatuses(token, [...new Set(data.data.items.map((account) => account.userId))]);
+          if (active) setLoginStatuses(statuses);
+        } catch (error) {
+          if (active) setStatusError(error instanceof Error ? error.message : 'Chưa tải được trạng thái đăng nhập.');
+        }
       },
       (error: unknown) => {
         if (active) setResult({ query, view: { error: error instanceof Error ? error.message : 'Vui lòng thử lại.' } });
@@ -45,6 +63,12 @@ export function AdminAccountsPage() {
     );
     return () => { active = false; };
   }, [token, query, showingDetail]);
+
+  useEffect(() => {
+    const refresh = () => setQuery((current) => ({ ...current }));
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, []);
 
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -69,14 +93,16 @@ export function AdminAccountsPage() {
         <FormField label="User ID" name="userId" placeholder="Nhập UUID" pattern={uuidInputPattern}
           title="Nhập UUID của chủ tài khoản" value={draft.userId}
           onChange={(e) => setDraft({ ...draft, userId: e.currentTarget.value.trim() })} />
-        <div className="form-field"><label htmlFor="account-status">Trạng thái</label>
+        <div className="form-field"><label htmlFor="account-status">Trạng thái giao dịch VND</label>
           <select id="account-status" className="form-input" value={draft.status}
             onChange={(e) => setDraft({ ...draft, status: e.currentTarget.value })}>
-            <option value="">Tất cả</option><option value="ACTIVE">Hoạt động</option><option value="FROZEN">Bị khóa</option>
+            <option value="">Tất cả</option><option value="ACTIVE">Cho phép giao dịch</option><option value="FROZEN">Đã khóa giao dịch</option>
           </select>
         </div>
         <button className="primary-link history-apply" type="submit">Tìm kiếm</button>
       </form>
+      <button type="button" className="secondary-button" onClick={() => setQuery({ ...query })}>Làm mới danh sách</button>
+      {statusError && <p role="alert">{statusError}</p>}
       {!view && <PageState variant="loading" title="Đang tải danh sách tài khoản" />}
       {view && 'error' in view && <PageState variant="error" title="Không tải được tài khoản" description={view.error}
         action={<button className="secondary-button" onClick={() => setQuery({ ...query })}>Thử lại</button>} />}
@@ -85,9 +111,10 @@ export function AdminAccountsPage() {
         : <div className="history-list">
             <div className="admin-account-scroll"><table className="admin-account-table">
               <caption className="visually-hidden">Kết quả tra cứu tài khoản</caption>
-              <thead><tr><th>Số tài khoản</th><th>Chủ tài khoản</th><th>Số dư</th><th>Trạng thái</th><th><span className="visually-hidden">Thao tác</span></th></tr></thead>
+              <thead><tr><th>Số tài khoản</th><th>Chủ tài khoản</th><th>Số dư</th><th>Đăng nhập</th><th>Giao dịch VND</th><th><span className="visually-hidden">Thao tác</span></th></tr></thead>
               <tbody>{data.data.items.map((account) => <tr key={account.id}>
                 <td>{account.accountNumber}</td><td>{account.accountName}</td><td>{formatVnd(account.balance)}</td>
+                <td><LoginStatusBadge status={loginStatuses.find((status) => status.userId === account.userId)} /></td>
                 <td><AccountStatusBadge status={account.status} /></td>
                 <td><Link className="history-detail-link" to={account.id}>Chi tiết<span className="visually-hidden"> tài khoản {account.accountNumber}</span></Link></td>
               </tr>)}</tbody>

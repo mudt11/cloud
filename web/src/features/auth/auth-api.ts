@@ -1,5 +1,9 @@
 import { apiRequest } from '../../shared/api/client';
-import type { AccountInformationUpdate, EditableProfileDetails, LoginData, LoginInput, ProfilePersonalization, RegisterInput, User } from '../../shared/api/contracts';
+import type { AccountInformationUpdate, LoginData, LoginInput, ProfilePersonalization, RegisterInput, User } from '../../shared/api/contracts';
+import type {
+  AdminLoginRecoveryRequest, AdminLoginRecoveryDetail, AdminLoginStatus, LoginRecoveryInput, LoginRecoveryStarted, LoginRecoveryState,
+  RecoveryChannel, RecoveryDecision,
+} from '../../shared/api/contracts';
 import { normalizeDisplayName } from '../../shared/api/user-validation';
 import { normalizeLogin, normalizeRegistration } from './auth-validation';
 
@@ -32,10 +36,51 @@ export function savePersonalization(accessToken: string, changes: ProfilePersona
   return apiRequest<User>('PATCH', '/api/v1/users/me/personalization', { body: changes, accessToken });
 }
 
-export function saveProfileDetails(accessToken: string, profileDetails: EditableProfileDetails) {
-  return apiRequest<User>('PATCH', '/api/v1/users/me', { body: { profileDetails }, accessToken });
-}
-
 export function updateAccountInformation(accessToken: string, changes: AccountInformationUpdate) {
   return apiRequest<User>('PATCH', '/api/v1/users/me/account-information', { body: changes, accessToken });
+}
+
+const recoveryPath = '/api/v1/auth/recovery';
+const adminRecoveryPath = '/api/v1/auth/admin/recovery-requests';
+
+export function getAdminLoginStatuses(accessToken: string, userIds: string[]) {
+  return apiRequest<AdminLoginStatus[]>('POST', '/api/v1/auth/admin/login-status', {
+    accessToken, body: { userIds },
+  });
+}
+
+export function getLoginRecoveryDetail(accessToken: string, id: string) {
+  return apiRequest<AdminLoginRecoveryDetail>('GET', `${adminRecoveryPath}/${encodeURIComponent(id)}`, { accessToken });
+}
+
+export function lockLogin(accessToken: string) {
+  return apiRequest<{ locked: boolean }>('POST', '/api/v1/users/me/login-lock', { accessToken });
+}
+
+export function startLoginRecovery(input: LoginRecoveryInput) {
+  return apiRequest<LoginRecoveryStarted>('POST', `${recoveryPath}/requests`, { body: input });
+}
+
+export function getRecoveryStatus(requestToken: string) {
+  return apiRequest<LoginRecoveryState>('POST', `${recoveryPath}/status`, { body: { requestToken } });
+}
+
+export function sendRecoveryOtp(requestToken: string, channel: RecoveryChannel) {
+  return apiRequest<{ expiresAt: string }>('POST', `${recoveryPath}/send-otp`, { body: { requestToken, channel } });
+}
+
+export function verifyRecoveryOtp(requestToken: string, otp: string) {
+  return apiRequest<{ resetToken: string; expiresAt: string }>('POST', `${recoveryPath}/verify-otp`, { body: { requestToken, otp } });
+}
+
+export function resetRecoveredPassword(requestToken: string, resetToken: string, newPassword: string) {
+  return apiRequest<{ updated: boolean }>('POST', `${recoveryPath}/reset-password`, { body: { requestToken, resetToken, newPassword } });
+}
+
+export function listLoginRecoveryRequests(accessToken: string) {
+  return apiRequest<AdminLoginRecoveryRequest[]>('GET', adminRecoveryPath, { accessToken });
+}
+
+export function reviewLoginRecoveryRequest(accessToken: string, id: string, decision: RecoveryDecision) {
+  return apiRequest<{ status: RecoveryDecision }>('PATCH', `${adminRecoveryPath}/${encodeURIComponent(id)}`, { body: { decision }, accessToken });
 }
