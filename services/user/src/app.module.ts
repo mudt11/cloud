@@ -9,6 +9,10 @@ import { HealthController } from './health.controller';
 import { LoginRecoveryController } from './login-recovery.controller';
 import { LoginRecoveryRequestEntity } from './login-recovery-request.entity';
 import { LoginRecoveryService } from './login-recovery.service';
+import { TransferPinController } from './transfer-pin.controller';
+import { TransferPinService } from './transfer-pin.service';
+import { AuthSessionEntity } from './auth-session.entity';
+import { AuthSessionService } from './auth-session.service';
 
 @Module({
   imports: [
@@ -16,12 +20,12 @@ import { LoginRecoveryService } from './login-recovery.service';
     TypeOrmModule.forRoot({
       type: 'postgres',
       url: process.env.DATABASE_URL || 'postgresql://user_service:change_me@localhost:5432/user_db',
-      entities: [UserEntity, LoginRecoveryRequestEntity],
+      entities: [UserEntity, LoginRecoveryRequestEntity, AuthSessionEntity],
       synchronize: false,
     }),
     TypeOrmModule.forFeature([UserEntity]),
   ],
-  controllers: [AuthController, HealthController, LoginRecoveryController],
-  providers: [AuthService, SessionGuard, LoginRecoveryService],
+  controllers: [AuthController, HealthController, LoginRecoveryController, TransferPinController],
+  providers: [AuthService, SessionGuard, LoginRecoveryService, TransferPinService, AuthSessionService],
 })
 export class AppModule {}

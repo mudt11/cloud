@@ -1,4 +1,7 @@
 import { AuthService } from './auth.service';
+import type { AuthSessionService } from './auth-session.service';
+
+const sessionService = {} as AuthSessionService;
 import { createHmac } from 'node:crypto';
 import * as argon2 from 'argon2';
 
@@ -20,14 +23,14 @@ afterEach(() => jest.restoreAllMocks());
 describe('AuthService registration',()=>{
   it('normalizes identity, hashes the password, and never returns the hash',async()=>{
     const repo:any={create:jest.fn((x)=>x),save:jest.fn(async(x)=>({...x,id:'11111111-1111-4111-8111-111111111111',createdAt:new Date('2026-12-02T00:00:00Z')}))};
-    const service=new AuthService(repo);
+    const service=new AuthService(repo, sessionService);
     const result=await service.register({...registration,email:' A@Example.test ',displayName:'  Nguyen Van A  '});
     expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({email:'a@example.test',displayName:'Nguyen Van A',role:'CUSTOMER'}));
     expect(result).toMatchObject({email:'a@example.test',role:'CUSTOMER'});
     expect(JSON.stringify(result)).not.toContain('passwordHash');
   });
   it('rejects unassigned privileged fields',async()=>{
-    const repo:any={create:jest.fn(),save:jest.fn()};const service=new AuthService(repo);
+    const repo:any={create:jest.fn(),save:jest.fn()};const service=new AuthService(repo, sessionService);
     await expect(service.register({...registration,role:'ADMIN'})).rejects.toThrow(TypeError);
     expect(repo.save).not.toHaveBeenCalled();
   });
@@ -37,7 +40,7 @@ describe('AuthService registration',()=>{
       create: jest.fn((value) => value),
       save: jest.fn(async (value) => ({ ...value, createdAt: new Date() })),
     };
-    const service = new AuthService(repo);
+    const service = new AuthService(repo, sessionService);
     const result = await service.register({
       ...registration,
       profileDetails: { ...registration.profileDetails, fullName: '  Nguyễn Văn A ', dateOfBirth: '1990-03-12' },
@@ -53,7 +56,7 @@ describe('AuthService registration',()=>{
 
   it('requires a phone and full CCCD and rejects invalid profile fields before saving', async () => {
     const repo: any = { create: jest.fn(), save: jest.fn() };
-    const service = new AuthService(repo);
+    const service = new AuthService(repo, sessionService);
     await expect(service.register({ ...registration, profileDetails: {} })).rejects.toThrow('phoneNumber');
     await expect(service.register({ ...registration, identityNumber: '0042' })).rejects.toThrow('identityNumber');
     await expect(service.register({
@@ -74,7 +77,7 @@ describe('AuthService registration',()=>{
       create: jest.fn((value) => value),
       save: jest.fn().mockRejectedValue({ code: '23505', constraint }),
     };
-    await expect(new AuthService(repo).register(registration)).rejects.toMatchObject({
+    await expect(new AuthService(repo, sessionService).register(registration)).rejects.toMatchObject({
       status: 409,
       response: { code, details: [expect.objectContaining({ field })] },
     });
@@ -100,7 +103,7 @@ describe('AuthService profile changes', () => {
       createQueryBuilder: jest.fn((alias) => alias ? credentials : update),
       findOneBy: jest.fn().mockResolvedValue({ ...baseUser, profileDetails: { phoneNumber: '+84912345678', identityLastFour: '0042' } }),
     };
-    const service = new AuthService(repo);
+    const service = new AuthService(repo, sessionService);
     const patch = { identityNumber: '123456780042' };
     await expect(service.updateAccountInformation(id, patch)).rejects.toThrow('currentPassword');
     await expect(service.updateAccountInformation(id, { ...patch, currentPassword: 'wrong' })).rejects.toMatchObject({
@@ -125,7 +128,7 @@ describe('AuthService profile changes', () => {
 
   it('rejects an oversized avatar and clears optional personalization with empty values', async () => {
     const repo: any = { update: jest.fn(), findOneBy: jest.fn().mockResolvedValue(baseUser) };
-    const service = new AuthService(repo);
+    const service = new AuthService(repo, sessionService);
     const image = `data:image/png;base64,${Buffer.alloc(512 * 1024 + 1).toString('base64')}`;
     const keys = { displayName: 'Nguyễn Văn A', preferredName: '' };
 

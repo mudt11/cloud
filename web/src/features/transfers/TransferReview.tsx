@@ -1,4 +1,7 @@
 import { formatVnd } from '../../shared/format/format-vnd';
+import { useState } from 'react';
+import { Link } from 'react-router';
+import { SmartPinInput } from '../../shared/ui/SmartPinInput';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
 import type { TransferReview } from './transfer-intent';
 
@@ -7,10 +10,13 @@ interface TransferReviewProps {
   error?: string;
   retrySeconds: number;
   onEdit: () => void;
-  onConfirm: () => void;
+  onConfirm: (pin: string) => void;
+  sending?: boolean;
+  canEdit?: boolean;
 }
 
-export function TransferReviewPanel({ data, error, retrySeconds, onEdit, onConfirm }: TransferReviewProps) {
+export function TransferReviewPanel({ data, error, retrySeconds, onEdit, onConfirm, sending, canEdit = true }: TransferReviewProps) {
+  const [pin, setPin] = useState('');
   return (
     <section className="transfer-card transfer-review">
       <div className="transfer-card-heading">
@@ -29,12 +35,23 @@ export function TransferReviewPanel({ data, error, retrySeconds, onEdit, onConfi
 
       {error && <RequestNotice tone="error">{error}</RequestNotice>}
 
-      <div className="transfer-actions">
-        <button className="secondary-button" type="button" onClick={onEdit}>Quay lại</button>
-        <button className="primary-link" type="button" onClick={onConfirm} disabled={retrySeconds > 0}>
-          {retrySeconds ? 'Thử lại sau ' + retrySeconds + ' giây' : 'Xác nhận chuyển tiền'}
-        </button>
-      </div>
+      <form className="profile-form" aria-busy={sending} onSubmit={(event) => {
+        event.preventDefault();
+        if (sending || retrySeconds || !/^[0-9]{6}$/.test(pin)) return;
+        onConfirm(pin);
+        setPin('');
+      }}>
+        <SmartPinInput label="PIN chuyển tiền" name="transferPin" readOnly={sending}
+          value={pin} onChange={setPin} />
+        <p className="field-message">Nhập 6 số. Sai 5 lần liên tiếp sẽ khóa chuyển tiền.</p>
+        <Link to="/tong-quan?cai-dat=bao-mat">Thiết lập hoặc khôi phục PIN</Link>
+        <div className="transfer-actions">
+          {canEdit && <button className="secondary-button" type="button" onClick={onEdit} disabled={sending}>Quay lại</button>}
+          <button className="primary-link" type="submit" disabled={sending || retrySeconds > 0 || pin.length !== 6}>
+            {sending ? 'Đang xác thực…' : retrySeconds ? 'Thử lại sau ' + retrySeconds + ' giây' : 'Xác nhận chuyển tiền'}
+          </button>
+        </div>
+      </form>
     </section>
   );
 }

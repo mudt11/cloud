@@ -1,5 +1,11 @@
 export type UserRole = 'CUSTOMER' | 'ADMIN';
 
+export interface TransferPinStatus {
+  configured: boolean;
+  locked: boolean;
+  remainingAttempts: number;
+}
+
 export interface LoginRecoveryInput {
   email: string;
   phoneNumber: string;
@@ -242,6 +248,11 @@ export interface RegisterInput extends LoginInput {
 
 export interface LoginData {
   accessToken: string;
+  sessionId: string;
+  refreshToken: string;
+  idleTimeoutSeconds: number;
+  idleExpiresAt: string;
+  absoluteExpiresAt: string;
   tokenType: 'Bearer';
   expiresIn: number;
   user: User;

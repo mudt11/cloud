@@ -4,6 +4,7 @@ import { ApiError } from '../../shared/api/client';
 import type { RecoveryChannel } from '../../shared/api/contracts';
 import { validateUserField } from '../../shared/api/user-validation';
 import { FormField } from '../../shared/ui/FormField';
+import { SmartPinInput } from '../../shared/ui/SmartPinInput';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
 import { getRecoveryStatus, resetRecoveredPassword, sendRecoveryOtp, startLoginRecovery, verifyRecoveryOtp } from './auth-api';
 
@@ -19,6 +20,7 @@ export function LoginRecoveryPage() {
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState('');
   const [channel, setChannel] = useState<RecoveryChannel>('EMAIL');
+  const [otp, setOtp] = useState('');
 
   async function run(action: () => Promise<void>) {
     if (pending) return;
@@ -62,6 +64,7 @@ export function LoginRecoveryPage() {
         }
         case 'channel': {
           const result = await sendRecoveryOtp(step.requestToken, channel);
+          setOtp('');
           setStep({ ...step, name: 'otp', otpExpiresAt: result.expiresAt });
           break;
         }
@@ -131,11 +134,12 @@ export function LoginRecoveryPage() {
             <>
               <p className="page-description">Lấy mã 6 số trong terminal User Service. Mã hết hạn lúc{' '}
                 {new Date(step.otpExpiresAt).toLocaleTimeString('vi-VN')}.</p>
-              <FormField label="Mã OTP" name="otp" inputMode="numeric" autoComplete="one-time-code"
-                pattern="[0-9]{6}" maxLength={6} required />
+              <SmartPinInput label="Mã OTP" name="otp" autoComplete="one-time-code"
+                masked={false} value={otp} onChange={setOtp} readOnly={pending} autoFocus />
               <button type="button" className="secondary-button" disabled={pending}
                 onClick={() => void run(async () => {
                   const result = await sendRecoveryOtp(step.requestToken, channel);
+                  setOtp('');
                   setStep({ ...step, otpExpiresAt: result.expiresAt });
                 })}>Lấy mã mới</button>
             </>

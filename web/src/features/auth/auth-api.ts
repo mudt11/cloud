@@ -1,4 +1,5 @@
 import { apiRequest } from '../../shared/api/client';
+import type { TransferPinStatus } from '../../shared/api/contracts';
 import type { AccountInformationUpdate, LoginData, LoginInput, ProfilePersonalization, RegisterInput, User } from '../../shared/api/contracts';
 import type {
   AdminLoginRecoveryRequest, AdminLoginRecoveryDetail, AdminLoginStatus, LoginRecoveryInput, LoginRecoveryStarted, LoginRecoveryState,
@@ -41,6 +42,31 @@ export function updateAccountInformation(accessToken: string, changes: AccountIn
 }
 
 const recoveryPath = '/api/v1/auth/recovery';
+const pinPath = '/api/v1/users/me/transfer-pin';
+
+export function getTransferPinStatus(accessToken: string) {
+  return apiRequest<TransferPinStatus>('GET', pinPath, { accessToken });
+}
+
+export function setupTransferPin(accessToken: string, currentPassword: string, pin: string) {
+  return apiRequest<{ updated: boolean }>('POST', `${pinPath}/setup`, { accessToken, body: { currentPassword, pin } });
+}
+
+export function changeTransferPin(accessToken: string, currentPassword: string, currentPin: string, newPin: string) {
+  return apiRequest<{ updated: boolean }>('POST', `${pinPath}/change`, { accessToken, body: { currentPassword, currentPin, newPin } });
+}
+
+export function sendPinResetOtp(accessToken: string, currentPassword: string, channel: 'EMAIL' | 'SMS') {
+  return apiRequest<{ id: string; requestToken: string; expiresAt: string }>('POST', `${pinPath}/reset/send-otp`, { accessToken, body: { currentPassword, channel } });
+}
+
+export function verifyPinResetOtp(accessToken: string, requestToken: string, otp: string) {
+  return apiRequest<{ resetToken: string; expiresAt: string }>('POST', `${pinPath}/reset/verify-otp`, { accessToken, body: { requestToken, otp } });
+}
+
+export function resetTransferPin(accessToken: string, requestToken: string, resetToken: string, newPin: string) {
+  return apiRequest<{ updated: boolean }>('POST', `${pinPath}/reset/complete`, { accessToken, body: { requestToken, resetToken, newPin } });
+}
 const adminRecoveryPath = '/api/v1/auth/admin/recovery-requests';
 
 export function getAdminLoginStatuses(accessToken: string, userIds: string[]) {

@@ -118,11 +118,39 @@ describe('TransferService', () => {
     }).compile();
 
     service = module.get<TransferService>(TransferService);
+    // Existing posting tests isolate the User Service dependency.
+    jest.spyOn(service as any, 'authorizePin').mockResolvedValue(undefined);
   });
 
   describe('create (T01)', () => {
     const idempotencyKey = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     const requestId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+    it('must not persist or post a new transfer when PIN authorization fails', async () => {
+      (service as any).authorizePin.mockRestore();
+      mockTransferRepo.findOne.mockResolvedValue(null);
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        Response.json({ error: { code: 'TRANSFER_PIN_LOCKED', message: 'PIN locked' } }, { status: 403 }),
+      );
+      try {
+        await expect(service.create(MOCK_DTO, idempotencyKey, MOCK_USER_CUSTOMER, requestId, 'Bearer test'))
+          .rejects.toMatchObject({ code: 'TRANSFER_PIN_LOCKED' });
+        expect(mockTransferRepo.save).not.toHaveBeenCalled();
+        expect(mockAccountClient.createPosting).not.toHaveBeenCalled();
+        const [endpoint, options] = fetchSpy.mock.calls[0];
+        expect(String(endpoint)).toMatch(/\/api\/v1\/users\/me\/transfer-pin\/authorize$/);
+        expect(JSON.parse(options!.body as string)).toMatchObject({
+          idempotencyKey, requestHash: service.computeRequestHash(MOCK_DTO),
+        });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('excludes the PIN from the persisted request fingerprint', () => {
+      expect(service.computeRequestHash({ ...MOCK_DTO, pin: '123456' }))
+        .toBe(service.computeRequestHash({ ...MOCK_DTO, pin: '654321' }));
+    });
 
     it('should create a new SUCCEEDED transfer when Account responds APPLIED', async () => {
       mockTransferRepo.findOne

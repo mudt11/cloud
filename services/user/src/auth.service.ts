@@ -5,6 +5,7 @@ import { In, IsNull, Repository } from 'typeorm';
 import * as argon2 from 'argon2';
 import { SignJWT, exportJWK, type JWK } from 'jose';
 import { UserEntity } from './user.entity';
+import { AuthSessionService, type SessionCredentials } from './auth-session.service';
 import { demoRecoveryEnabled, fingerprintIdentity, identityKey, normalizedEmail, normalizedPhone, readIdentityNumber, storedPhone } from './identity-validation';
 
 const verifiedProfileFields = {
@@ -115,7 +116,10 @@ export class AuthService {
   private publicJwk: JWK | null = null;
   private previousJwks: JWK[] = [];
   private readonly keyId = process.env.JWT_KEY_ID || 'local-demo-key';
-  constructor(@InjectRepository(UserEntity) private readonly users: Repository<UserEntity>) {}
+  constructor(
+    @InjectRepository(UserEntity) private readonly users: Repository<UserEntity>,
+    private readonly sessions: AuthSessionService,
+  ) {}
 
   async onModuleInit() {
     if (!this.privateKey || this.privateKey.asymmetricKeyType !== 'rsa' || (this.privateKey.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) return;
@@ -157,15 +161,37 @@ export class AuthService {
       throw new ForbiddenException({ code: 'LOGIN_LOCKED', message: 'Đăng nhập đã bị khóa. Hãy chọn Yêu cầu mở khóa để khôi phục tài khoản.' });
     }
     if (!this.privateKey) throw new Error('JWT signing key is unavailable');
-    const now = Math.floor(Date.now() / 1000);
-    const accessToken = await new SignJWT({ name: user.displayName, role: user.role, sv: user.sessionVersion })
-      .setProtectedHeader({ alg: 'RS256', typ: 'JWT', kid: this.keyId }).setSubject(user.id)
-      .setIssuer('mini-bank-user').setAudience('mini-bank-api').setIssuedAt(now).setExpirationTime(now + 900).setJti(randomUUID())
-      .sign(this.privateKey);
-    return { accessToken, tokenType: 'Bearer', expiresIn: 900, user: safeUser(user) };
+    const started = await this.sessions.start(user);
+    return this.issueLogin(started.user, started.credentials);
   }
-  async sessionIsActive(id: string, role: UserEntity['role'], version: number) {
-    return this.users.existsBy({ id, role, sessionVersion: version, loginLockedAt: IsNull() });
+
+  async refreshLogin(input: unknown) {
+    const { refreshToken, activityAgeMs } = readBody(input, ['refreshToken', 'activityAgeMs']);
+    const refreshed = await this.sessions.refresh(refreshToken, activityAgeMs);
+    return this.issueLogin(refreshed.user, refreshed.credentials);
+  }
+
+  logout(input: unknown) {
+    const { refreshToken } = readBody(input, ['refreshToken']);
+    return this.sessions.revoke(refreshToken);
+  }
+
+  private async issueLogin(user: UserEntity, credentials: SessionCredentials) {
+    if (!this.privateKey) throw new Error('JWT signing key is unavailable');
+    const now = Math.floor(Date.now() / 1000);
+    const expiresAt = Math.min(now + this.sessions.accessTokenSeconds, Math.floor(credentials.absoluteExpiresAt.getTime() / 1000));
+    if (expiresAt <= now) {
+      throw new UnauthorizedException({ code: 'UNAUTHENTICATED', message: 'Phiên đã hết thời gian tối đa. Vui lòng đăng nhập lại.' });
+    }
+    const accessToken = await new SignJWT({ name: user.displayName, role: user.role, sv: user.sessionVersion, sid: credentials.sessionId })
+      .setProtectedHeader({ alg: 'RS256', typ: 'JWT', kid: this.keyId }).setSubject(user.id)
+      .setIssuer('mini-bank-user').setAudience('mini-bank-api').setIssuedAt(now).setExpirationTime(expiresAt).setJti(randomUUID())
+      .sign(this.privateKey);
+    return { accessToken, tokenType: 'Bearer', expiresIn: expiresAt - now, user: safeUser(user), ...credentials };
+  }
+  async sessionIsActive(id: string, role: UserEntity['role'], version: number, sessionId: string) {
+    return await this.users.existsBy({ id, role, sessionVersion: version, loginLockedAt: IsNull() })
+      && await this.sessions.isActive(sessionId, id, version);
   }
 
   async adminLoginStatuses(input: unknown) {
@@ -238,7 +264,9 @@ export class AuthService {
 
     const passwordHash = await argon2.hash(newPassword, { type: argon2.argon2id });
     // Match the verified hash so concurrent requests cannot overwrite a newer password.
-    const result = await this.users.update({ id, passwordHash: user.passwordHash }, { passwordHash });
+    const result = await this.users.update({ id, passwordHash: user.passwordHash }, {
+      passwordHash, sessionVersion: () => 'session_version + 1',
+    });
     if (result.affected !== 1) {
       const message = 'Mật khẩu vừa được thay đổi. Vui lòng nhập lại mật khẩu hiện tại.';
       throw new ConflictException({ code: 'PASSWORD_CHANGED', message, details: [{ field: 'currentPassword', code: 'PASSWORD_CHANGED', message }] });

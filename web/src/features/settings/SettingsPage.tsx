@@ -7,6 +7,7 @@ import { AppearanceSettings } from './AppearanceSettings';
 import type { AppearancePreferences } from './AppearanceSettings';
 import { ChangePassword } from './ChangePassword';
 import { LockLogin } from './LockLogin';
+import { TransferPinSettings } from './TransferPinSettings';
 
 const tabs = [
   { id: 'ho-so', label: 'Hồ sơ cá nhân', icon: UserRound },
@@ -37,6 +38,7 @@ function SecuritySettings() {
   return (
     <div className="profile-content">
       <ChangePassword />
+      {session?.user.role === 'CUSTOMER' && <TransferPinSettings />}
       {session?.user.role === 'CUSTOMER' && <LockLogin />}
       <section className="profile-card" aria-labelledby="session-settings-title">
         <h2 id="session-settings-title">Phiên đăng nhập hiện tại</h2>
