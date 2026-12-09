@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { AuthService } from './auth.service';
 
 export type SessionRequest = Request & {
-  user: { sub: string; role: 'CUSTOMER' | 'ADMIN'; sv: number };
+  user: { sub: string; role: 'CUSTOMER' | 'ADMIN'; sv: number; sid: string };
   requestId: string;
 };
 
@@ -32,17 +32,18 @@ export class SessionGuard implements CanActivate {
     } catch {
       throw unauthenticated();
     }
-    const { sub, role } = payload;
+    const { sub, role, sid } = payload;
     // Tokens issued before the login-lock migration belong to the initial session version.
     const sv = payload.sv === undefined ? 0 : payload.sv;
-    if (!sub || !userIdPattern.test(sub) || (role !== 'CUSTOMER' && role !== 'ADMIN')
+    if (!sub || !userIdPattern.test(sub) || typeof sid !== 'string' || !userIdPattern.test(sid)
+        || (role !== 'CUSTOMER' && role !== 'ADMIN')
         || typeof sv !== 'number' || !Number.isInteger(sv) || sv < 0 || sv > 2_147_483_647) {
       throw unauthenticated();
     }
 
-    const active = await this.authService.sessionIsActive(sub, role, sv).catch(() => { throw unavailable(); });
+    const active = await this.authService.sessionIsActive(sub, role, sv, sid).catch(() => { throw unavailable(); });
     if (!active) throw unauthenticated();
-    req.user = { sub, role, sv };
+    req.user = { sub, role, sv, sid };
     return true;
   }
 }

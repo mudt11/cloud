@@ -1,6 +1,7 @@
 import type { ApiErrorDetail, ApiErrorEnvelope, ApiRequest, ApiSuccess } from './contracts';
+import { currentAccessToken, replacementAccessToken, SessionExpiredError, sessionEvents } from '../session/session-manager';
 
-export const sessionEvents = new EventTarget();
+export { sessionEvents };
 
 export class ApiError extends Error {
   constructor(
@@ -36,37 +37,53 @@ export async function apiRequestEnvelope<T extends ApiSuccess<unknown>>(
   path: ApiRequest['path'],
   options: RequestOptions = {},
 ): Promise<T> {
-  const response = await sendRequest(method, path, options, 'application/json');
+  const { response, accessToken } = await sendRequest(method, path, options, 'application/json');
   const payload = await readPayload<T>(response);
   if (response.ok && payload && 'data' in payload) return payload;
 
-  throw responseError(response, payload, options.accessToken);
+  throw responseError(response, payload, accessToken);
 }
 
 export async function apiRequestCsv(path: ApiRequest['path'], options: RequestOptions) {
-  const response = await sendRequest('GET', path, options, 'text/csv');
+  const { response, accessToken } = await sendRequest('GET', path, options, 'text/csv');
   const mediaType = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
   if (response.ok && mediaType === 'text/csv') return response;
 
-  throw responseError(response, await readPayload(response), options.accessToken);
+  throw responseError(response, await readPayload(response), accessToken);
 }
 
-function sendRequest(
+async function sendRequest(
   method: ApiRequest['method'],
   path: ApiRequest['path'],
   { body, accessToken, idempotencyKey }: RequestOptions,
   accept: string,
 ) {
+  let usedToken: string | undefined;
+  try {
+    usedToken = accessToken ? await currentAccessToken(accessToken) : undefined;
+  } catch (error) {
+    if (error instanceof SessionExpiredError) throw new ApiError(401, 'UNAUTHENTICATED', error.message);
+    throw error;
+  }
   const headers = new Headers({ Accept: accept });
   if (body !== undefined) headers.set('Content-Type', 'application/json');
-  if (accessToken) headers.set('Authorization', 'Bearer ' + accessToken);
+  if (usedToken) headers.set('Authorization', 'Bearer ' + usedToken);
   if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey);
 
-  return fetch(path, {
+  const request = {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  };
+  let response = await fetch(path, request);
+  const replacement = usedToken && response.status === 401 ? replacementAccessToken(usedToken) : undefined;
+  if (replacement) {
+    usedToken = await currentAccessToken(replacement);
+    headers.set('Authorization', 'Bearer ' + usedToken);
+    // Reuse the exact body and idempotency key for a request whose token changed in flight.
+    response = await fetch(path, request);
+  }
+  return { response, accessToken: usedToken };
 }
 
 async function readPayload<T extends ApiSuccess<unknown>>(response: Response) {

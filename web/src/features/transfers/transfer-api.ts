@@ -12,8 +12,10 @@ export function lookUpRecipient(accessToken: string, number: string) {
   return apiRequest<RecipientLookup>('GET', `/api/v1/accounts/lookup?${query}`, { accessToken });
 }
 
-export function submitTransfer(accessToken: string, body: TransferInput, idempotencyKey: string) {
-  return apiRequest<Transfer>('POST', '/api/v1/transfers', { accessToken, body, idempotencyKey });
+export function submitTransfer(accessToken: string, body: TransferInput, idempotencyKey: string, pin?: string) {
+  return apiRequest<Transfer>('POST', '/api/v1/transfers', {
+    accessToken, body: { ...body, ...(pin !== undefined && { pin }) }, idempotencyKey,
+  });
 }
 
 export function listTransfers(accessToken: string, query: TransferListQuery = {}) {

@@ -19,6 +19,32 @@ export class AuthController {
   @UseGuards(SessionGuard)
   checkSession() {}
 
+  @Post('auth/refresh')
+  @HttpCode(200)
+  async refresh(@Body() body: unknown, @Req() req: Request) {
+    this.noQuery(req);
+    this.limit('refresh:' + req.ip, 120);
+    try {
+      return { data: await this.auth.refreshLogin(body), requestId: (req as SessionRequest).requestId };
+    } catch (error) {
+      if (error instanceof TypeError) this.invalid(error);
+      throw error;
+    }
+  }
+
+  @Post('auth/logout')
+  @HttpCode(200)
+  async logout(@Body() body: unknown, @Req() req: Request) {
+    this.noQuery(req);
+    this.limit('logout:' + req.ip, 120);
+    try {
+      return { data: await this.auth.logout(body), requestId: (req as SessionRequest).requestId };
+    } catch (error) {
+      if (error instanceof TypeError) this.invalid(error);
+      throw error;
+    }
+  }
+
   @Post('auth/admin/login-status')
   @HttpCode(200)
   @UseGuards(SessionGuard)

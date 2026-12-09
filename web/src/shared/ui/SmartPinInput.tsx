@@ -12,6 +12,8 @@ interface SmartPinInputProps {
   error?: string;
   autoFocus?: boolean;
   readOnly?: boolean;
+  masked?: boolean;
+  autoComplete?: 'off' | 'one-time-code';
 }
 
 function digitsOnly(value: string) {
@@ -19,7 +21,7 @@ function digitsOnly(value: string) {
 }
 
 export function SmartPinInput({
-  label, name, value, onChange, error, autoFocus, readOnly,
+  label, name, value, onChange, error, autoFocus, readOnly, masked = true, autoComplete = 'off',
 }: SmartPinInputProps) {
   const inputId = useId();
   const [caret, setCaret] = useState(0);
@@ -77,16 +79,18 @@ export function SmartPinInput({
   return (
     <div className="form-field smart-pin-field">
       <label htmlFor={inputId}>{label}</label>
-      <div className="smart-pin-control" data-invalid={error ? 'true' : undefined}>
+      <div className="smart-pin-control" data-invalid={error ? 'true' : undefined} data-masked={masked}>
         <input
           className="smart-pin-native"
           id={inputId}
           name={name}
-          type="password"
+          type={masked ? 'password' : 'text'}
           inputMode="numeric"
-          autoComplete="off"
+          autoComplete={autoComplete}
           autoFocus={autoFocus}
           maxLength={pinLength}
+          minLength={pinLength}
+          pattern="[0-9]{6}"
           value={value}
           aria-invalid={error ? true : undefined}
           aria-describedby={errorId}
@@ -105,7 +109,7 @@ export function SmartPinInput({
               key={index}
               data-current={activeSlot === index ? 'true' : undefined}
               data-filled={index < value.length ? 'true' : undefined}
-            />
+            >{!masked ? value[index] : undefined}</span>
           ))}
         </div>
       </div>

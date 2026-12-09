@@ -11,6 +11,8 @@ import {
   IdempotencyConflictException,
   ResourceNotFoundException,
   ValidationException,
+  AppException,
+  ServiceUnavailableException,
 } from '../common/exceptions/app.exception';
 import { AuthenticatedUser } from '../common/guards/jwt-auth.guard';
 import { normalizeNfcTrim } from '../common/pipes/uuid-param.pipe';
@@ -90,6 +92,7 @@ export class TransferService {
     idempotencyKey: string,
     user: AuthenticatedUser,
     requestId: string,
+    authorization?: string,
   ): Promise<CreateTransferResult> {
     const normalizedFromId = dto.fromAccountId.trim().toLowerCase();
     const normalizedToNumber = dto.toAccountNumber.trim();
@@ -122,6 +125,8 @@ export class TransferService {
         pending: existing.status === 'PENDING',
       };
     }
+
+    await this.authorizePin(authorization, idempotencyKey, requestHash, dto.pin);
 
     // 2. Gọi I01 ngoài transaction DB để xác minh nguồn & phân giải đích
     const context = await this.accountClient.getTransferContext(
@@ -241,6 +246,32 @@ export class TransferService {
       newTransfer;
 
     return { transfer: this.toDto(updated), replayed: false, pending: false };
+  }
+
+  private async authorizePin(authorization: string | undefined, idempotencyKey: string, requestHash: string, pin?: string) {
+    if (!authorization) throw new AppException('UNAUTHENTICATED', 'Cần phiên đăng nhập để xác thực PIN.', 401);
+    const endpoint = new URL('../users/me/transfer-pin/authorize',
+      process.env.JWT_JWKS_URL || 'http://localhost:3001/api/v1/auth/jwks');
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST', headers: { authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idempotencyKey, requestHash, ...(pin !== undefined && { pin }) }),
+        signal: AbortSignal.timeout(10_000), redirect: 'error', cache: 'no-store',
+      });
+    } catch {
+      throw new ServiceUnavailableException('Chưa thể xác thực PIN với User Service. Vui lòng thử lại cùng yêu cầu.');
+    }
+    const payload = await response.json().catch(() => null);
+    if (response.status === 200 && payload?.data?.authorized === true) return;
+    const pinErrors = new Set([
+      'PIN_REQUIRED', 'PIN_NOT_CONFIGURED', 'TRANSFER_PIN_LOCKED', 'INVALID_TRANSFER_PIN',
+      'IDEMPOTENCY_CONFLICT', 'UNAUTHENTICATED', 'RATE_LIMITED', 'VALIDATION_ERROR',
+    ]);
+    if ([400, 401, 403, 409, 429].includes(response.status) && pinErrors.has(payload?.error?.code)) {
+      throw new AppException(payload.error.code, payload.error.message, response.status, payload.error.details ?? []);
+    }
+    throw new ServiceUnavailableException('Phản hồi xác thực PIN chưa hợp lệ. Vui lòng thử lại cùng yêu cầu.');
   }
 
   // ─── T02: Danh sách lịch sử giao dịch ────────────────────────────────────

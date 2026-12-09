@@ -85,7 +85,7 @@ export function registerMockUser(
   return user;
 }
 
-export function signInMockUser(email: string, password: string): LoginData | undefined {
+export function signInMockUser(email: string, password: string): Pick<LoginData, 'accessToken' | 'tokenType' | 'expiresIn' | 'user'> | undefined {
   const record = usersByEmail.get(email);
   if (!record || record.password !== password) return undefined;
 

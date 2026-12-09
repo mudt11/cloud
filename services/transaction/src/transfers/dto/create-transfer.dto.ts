@@ -5,6 +5,7 @@ import {
   IsString,
   Matches,
   IsNotEmpty,
+  IsOptional,
   ValidateIf,
   registerDecorator,
   ValidationOptions,
@@ -66,6 +67,12 @@ function MaxCodePoints(maxLen: number, validationOptions?: ValidationOptions) {
 }
 
 export class CreateTransferDto {
+  @ApiPropertyOptional({ description: 'PIN 6 số để xác thực lệnh mới. PIN không được lưu trong giao dịch.' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[0-9]{6}$/, { message: 'PIN phải gồm đúng 6 chữ số' })
+  pin?: string;
+
   @ApiProperty({
     description: 'UUID tài khoản nguồn của người dùng',
     example: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',

@@ -1,7 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../../shared/api/client';
-import type { Account } from '../../shared/api/contracts';
+import type { Account, TransferPinStatus } from '../../shared/api/contracts';
+import { getTransferPinStatus } from '../auth/auth-api';
 import { useRetryAfter } from '../../shared/api/useRetryAfter';
 import { useSession } from '../../shared/session/SessionProvider';
 import { PageState } from '../../shared/ui/PageState';
@@ -30,6 +31,8 @@ export function TransferPage() {
   const accessToken = session?.accessToken;
   const [source, setSource] = useState<SourceState>({ kind: 'loading' });
   const [sourceAttempt, setSourceAttempt] = useState(0);
+  const [pinStatus, setPinStatus] = useState<TransferPinStatus>();
+  const [pinStatusError, setPinStatusError] = useState('');
   const [review, setReview] = useState<TransferReview>();
   const [reviewing, setReviewing] = useState(false);
   const [intent, setIntent] = useState(() => userId ? readTransferIntent(userId) : undefined);
@@ -55,6 +58,18 @@ export function TransferPage() {
   useEffect(() => {
     if (!accessToken) return;
     let active = true;
+    setPinStatus(undefined);
+    setPinStatusError('');
+    void getTransferPinStatus(accessToken).then(
+      (status) => { if (active) setPinStatus(status); },
+      (error: unknown) => { if (active) setPinStatusError(error instanceof Error ? error.message : 'Chưa kiểm tra được PIN.'); },
+    );
+    return () => { active = false; };
+  }, [accessToken, sourceAttempt]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    let active = true;
 
     getMyAccount(accessToken).then(
       (account) => { if (active) setSource({ kind: 'ready', account }); },
@@ -75,19 +90,24 @@ export function TransferPage() {
     return () => { active = false; };
   }, [accessToken, sourceAttempt]);
 
-  async function send(current: TransferIntent) {
+  async function send(current: TransferIntent, pin?: string) {
     if (!userId || !accessToken || submitting.current || Date.now() < blockedUntil.current) return;
 
     submitting.current = true;
     setProblem(undefined);
     setSending(true);
     try {
-      const result = await submitTransfer(accessToken, current.body, current.key);
+      const result = await submitTransfer(accessToken, current.body, current.key, pin);
+      setReviewing(false);
       const next = recordTransferResponse(userId, current.key, result);
       if (next) setIntent(next);
     } catch (error) {
       if (error instanceof ApiError) {
         rememberRetry(error);
+        if (['PIN_REQUIRED', 'PIN_NOT_CONFIGURED', 'TRANSFER_PIN_LOCKED', 'INVALID_TRANSFER_PIN'].includes(error.code)) {
+          setReview(current);
+          setReviewing(true);
+        }
         if (actionableSubmissionErrors.has(error.code)) {
           clearTransferIntent(userId, current.key);
           setIntent(undefined);
@@ -104,14 +124,14 @@ export function TransferPage() {
     }
   }
 
-  function confirm() {
+  function confirm(pin: string) {
     if (!userId || !review || !accessToken || submitting.current
-        || Date.now() < blockedUntil.current || readTransferIntent(userId)) return;
+        || Date.now() < blockedUntil.current) return;
 
-    const next = beginTransferIntent(userId, review);
+    const next = readTransferIntent(userId) ?? beginTransferIntent(userId, review);
     setAutomaticCheckEnded(false);
     setIntent(next);
-    void send(next);
+    void send(next, pin);
   }
 
   async function checkStatus() {
@@ -203,7 +223,7 @@ export function TransferPage() {
         <p className="page-description">Chuyển tiền VND giữa các tài khoản MiniBank.</p>
       </header>
 
-      {intent ? (
+      {intent && !reviewing ? (
         <TransferResult
           intent={intent}
           sending={sending}
@@ -235,6 +255,15 @@ export function TransferPage() {
           description="Mở tài khoản ở Tổng quan để sử dụng chức năng chuyển tiền."
           action={<Link className="primary-link" to="/tong-quan">Về Tổng quan</Link>}
         />
+      ) : !intent && pinStatusError ? (
+        <PageState variant="error" title="Chưa kiểm tra được PIN" description={pinStatusError}
+          action={<button type="button" className="secondary-button" onClick={reloadSource}>Thử lại</button>} />
+      ) : !intent && !pinStatus ? (
+        <PageState variant="loading" title="Đang kiểm tra trạng thái PIN" />
+      ) : !intent && (!pinStatus?.configured || pinStatus.locked) ? (
+        <PageState variant="error" title={pinStatus?.locked ? 'Chuyển tiền đã bị khóa' : 'Bạn cần thiết lập PIN chuyển tiền'}
+          description={pinStatus?.locked ? 'Sai PIN 5 lần liên tiếp. Hãy dùng Quên PIN để đặt PIN mới.' : 'Tạo PIN 6 số trong Cài đặt → Bảo mật & xác thực.'}
+          action={<Link className="primary-link" to="/tong-quan?cai-dat=bao-mat">Quản lý PIN</Link>} />
       ) : accessToken ? (
         <>
           <ol className="transfer-steps" aria-label="Các bước chuyển tiền">
@@ -246,6 +275,8 @@ export function TransferPage() {
               data={review}
               error={problem}
               retrySeconds={retry.seconds}
+              sending={sending}
+              canEdit={!intent}
               onEdit={() => {
                 setReviewing(false);
                 setProblem(undefined);

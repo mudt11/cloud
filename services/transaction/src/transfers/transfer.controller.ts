@@ -131,6 +131,7 @@ export class TransferController {
       idempotencyKey.trim().toLowerCase(),
       user,
       requestId,
+      req.headers.authorization,
     );
 
     req.transferId = result.transfer.id;

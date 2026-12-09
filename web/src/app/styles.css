@@ -1737,9 +1737,12 @@ body:has(.settings-dialog[open]) {
   border: 1px solid #a1b3c8;
   border-radius: 0.63rem;
   background: var(--color-surface);
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-navy);
 }
 
-.smart-pin-slot[data-filled="true"]::before {
+.smart-pin-control[data-masked="true"] .smart-pin-slot[data-filled="true"]::before {
   width: clamp(0.46rem, 2vw, 0.59rem);
   aspect-ratio: 1;
   border-radius: 50%;
