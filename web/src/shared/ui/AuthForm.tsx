@@ -15,6 +15,7 @@ type FieldErrors = Partial<Record<UserField, string>>;
 interface AuthFormProps {
   mode: 'login' | 'register';
   initialEmail?: string;
+  onEmailChange?: (email: string) => void;
   submit: (values: LoginInput & { displayName: string }) => Promise<void>;
 }
 
@@ -28,7 +29,7 @@ function focusFirstError(form: HTMLFormElement, fields: UserField[], errors: Fie
   if (input instanceof HTMLInputElement) window.requestAnimationFrame(() => input.focus());
 }
 
-export function AuthForm({ mode, initialEmail = '', submit }: AuthFormProps) {
+export function AuthForm({ mode, initialEmail = '', onEmailChange, submit }: AuthFormProps) {
   const isRegistration = mode === 'register';
   const fields = isRegistration ? registrationFields : loginFields;
   const [values, setValues] = useState({ displayName: '', email: initialEmail, password: '' });
@@ -39,6 +40,7 @@ export function AuthForm({ mode, initialEmail = '', submit }: AuthFormProps) {
 
   function change(field: UserField, value: string) {
     setValues((current) => ({ ...current, [field]: value }));
+    if (field === 'email') onEmailChange?.(value);
     if (errors[field]) {
       setErrors((current) => ({ ...current, [field]: validateUserField(field, value, mode) }));
     }

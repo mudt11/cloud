@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { ApiError } from '../../shared/api/client';
 import { useSession } from '../../shared/session/SessionProvider';
 import { RequestNotice } from '../../shared/ui/RequestNotice';
@@ -7,6 +8,7 @@ import { lockLogin } from '../auth/auth-api';
 export function LockLogin() {
   const title = useId();
   const { session, signOut } = useSession();
+  const navigate = useNavigate();
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState('');
@@ -18,6 +20,7 @@ export function LockLogin() {
     try {
       await lockLogin(session.accessToken);
       signOut();
+      navigate('/dang-nhap', { replace: true, state: { loginLockedEmail: session.user.email } });
     } catch (error) {
       setProblem(error instanceof ApiError ? error.message : 'Chưa khóa được đăng nhập. Vui lòng thử lại.');
       setPending(false);

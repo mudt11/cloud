@@ -1,14 +1,20 @@
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
-COPY package*.json ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
-FROM node:22-bookworm-slim
-ENV NODE_ENV=production
+FROM node:22-bookworm-slim AS runner
+ARG APP_VERSION=dev
+ENV NODE_ENV=production APP_VERSION=${APP_VERSION} PORT=3001 TZ=UTC
 WORKDIR /app
-COPY package*.json ./
-RUN npm install --omit=dev
-COPY --from=build /app/dist ./dist
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+COPY --from=build --chown=node:node /app/dist ./dist
+USER node
 EXPOSE 3001
-CMD ["node", "dist/main"]
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/health/live').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "dist/src/main.js"]
