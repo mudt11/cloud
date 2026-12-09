@@ -236,7 +236,7 @@ export function AccountHomePage() {
       {view.kind === 'ready' && (
         <>
           {opened && <RequestNotice tone="success">Tài khoản VND đã sẵn sàng.</RequestNotice>}
-          <AccountSummary key={view.account.id} account={view.account} />
+          <AccountSummary key={'summary-' + view.account.id} account={view.account} />
           <nav className="account-quick-links" aria-label="Thao tác nhanh">
             {needsTransferCheck && (
               <Link className="secondary-button" to="/chuyen-tien">
@@ -250,7 +250,7 @@ export function AccountHomePage() {
               <ChartNoAxesColumn aria-hidden="true" size={18} /> Báo cáo giao dịch
             </Link>
           </nav>
-          {accessToken && <RecentTransfers key={view.account.id} accessToken={accessToken} accountId={view.account.id} />}
+          {accessToken && <RecentTransfers key={'recent-' + view.account.id} accessToken={accessToken} accountId={view.account.id} />}
         </>
       )}
     </section>
