@@ -1,0 +1,250 @@
+name: minibank
+
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-user-image: &user-image
+  image: minibank-user:local
+
+x-account-image: &account-image
+  image: minibank-account:local
+
+x-transaction-image: &transaction-image
+  image: minibank-transaction:local
+
+x-notification-image: &notification-image
+  image: minibank-notification:local
+
+x-user-database: &user-database
+  DATABASE_URL: ${USER_DATABASE_URL:-postgresql://user_service:${USER_DB_PASSWORD:-local_user_password}@postgres:5432/user_db}
+
+x-account-database: &account-database
+  DATABASE_URL: ${ACCOUNT_DATABASE_URL:-postgresql://account_service:${ACCOUNT_DB_PASSWORD:-local_account_password}@postgres:5432/account_db}
+
+x-transaction-database: &transaction-database
+  DATABASE_URL: ${TRANSACTION_DATABASE_URL:-postgresql://transaction_service:${TRANSACTION_DB_PASSWORD:-local_transaction_password}@postgres:5432/transaction_db}
+
+x-notification-database: &notification-database
+  DATABASE_URL: ${NOTIFICATION_DATABASE_URL:-postgresql://notification_service:${NOTIFICATION_DB_PASSWORD:-local_notification_password}@postgres:5432/notification_db}
+
+x-public-environment: &public-environment
+  PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
+  JWT_JWKS_URL: http://user:3001/api/v1/auth/jwks
+
+services:
+  postgres:
+    <<: *runtime
+    image: postgres:16
+    environment:
+      POSTGRES_USER: minibank_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_postgres_password}
+      POSTGRES_DB: postgres
+      USER_DB_PASSWORD: ${USER_DB_PASSWORD:-local_user_password}
+      ACCOUNT_DB_PASSWORD: ${ACCOUNT_DB_PASSWORD:-local_account_password}
+      TRANSACTION_DB_PASSWORD: ${TRANSACTION_DB_PASSWORD:-local_transaction_password}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-local_notification_password}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sh:/docker-entrypoint-initdb.d/10-minibank.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U minibank_admin -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  rabbitmq:
+    <<: *runtime
+    image: rabbitmq:4
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: minibank
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-local_rabbitmq_password}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  user-init:
+    <<: *user-image
+    pull_policy: never
+    restart: "no"
+    environment:
+      <<: *user-database
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@minibank.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-LocalAdminDemo2026!}
+      ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-MiniBank Admin}
+    command: ["sh", "-c", "npm run migrate:prod && npm run admin:create:prod"]
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  account-init:
+    <<: *account-image
+    pull_policy: never
+    restart: "no"
+    environment: *account-database
+    command: ["npm", "run", "migrate:prod"]
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  transaction-init:
+    <<: *transaction-image
+    pull_policy: never
+    restart: "no"
+    environment: *transaction-database
+    command: ["npm", "run", "migrate:prod"]
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  notification-init:
+    <<: *notification-image
+    pull_policy: never
+    restart: "no"
+    environment: *notification-database
+    command: ["npm", "run", "migrate:prod"]
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  user:
+    <<: [*runtime, *user-image]
+    build:
+      context: ./services/user
+    environment:
+      <<: [*user-database, *public-environment]
+      NODE_ENV: development
+      USER_RECOVERY_DEMO_OTP: ${USER_RECOVERY_DEMO_OTP:-true}
+      USER_TRANSFER_PIN_DEMO_OTP: ${USER_TRANSFER_PIN_DEMO_OTP:-true}
+      JWT_KEY_ID: ${JWT_KEY_ID:-local-compose-key}
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
+      JWT_PREVIOUS_PUBLIC_KEYS: ${JWT_PREVIOUS_PUBLIC_KEYS:-}
+      USER_IDENTITY_HMAC_KEY: ${USER_IDENTITY_HMAC_KEY:-}
+    command: ["node", "/app/start-local.cjs"]
+    configs:
+      - source: user-start-local
+        target: /app/start-local.cjs
+    volumes:
+      - user-secrets:/home/node
+    depends_on:
+      user-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  account:
+    <<: [*runtime, *account-image]
+    build:
+      context: ./services/account
+    environment:
+      <<: [*account-database, *public-environment]
+      ACCOUNT_SERVICE_KEY: ${ACCOUNT_SERVICE_KEY:-local_account_machine_key}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://minibank:${RABBITMQ_PASSWORD:-local_rabbitmq_password}@rabbitmq:5672}
+    depends_on:
+      account-init:
+        condition: service_completed_successfully
+      user:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  transaction:
+    <<: [*runtime, *transaction-image]
+    build:
+      context: ./services/transaction
+    environment:
+      <<: [*transaction-database, *public-environment]
+      ACCOUNT_BASE_URL: http://account:3002
+      ACCOUNT_SERVICE_KEY: ${ACCOUNT_SERVICE_KEY:-local_account_machine_key}
+      AMQP_URL: ${RABBITMQ_URL:-amqp://minibank:${RABBITMQ_PASSWORD:-local_rabbitmq_password}@rabbitmq:5672}
+    depends_on:
+      transaction-init:
+        condition: service_completed_successfully
+      user:
+        condition: service_healthy
+      account:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3003/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  notification:
+    <<: [*runtime, *notification-image]
+    build:
+      context: ./services/notification
+    environment:
+      <<: [*notification-database, *public-environment]
+      AMQP_URL: ${RABBITMQ_URL:-amqp://minibank:${RABBITMQ_PASSWORD:-local_rabbitmq_password}@rabbitmq:5672}
+    depends_on:
+      notification-init:
+        condition: service_completed_successfully
+      user:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3004/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  web:
+    <<: *runtime
+    image: minibank-web:local
+    build:
+      context: ./web
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    depends_on:
+      user:
+        condition: service_healthy
+      account:
+        condition: service_healthy
+      transaction:
+        condition: service_healthy
+      notification:
+        condition: service_healthy
+
+configs:
+  user-start-local:
+    file: ./infra/user/start-local.cjs
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  user-secrets:
