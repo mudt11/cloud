@@ -1,0 +1,46 @@
+name: minibank-aws-notification
+
+x-image: &image
+  image: ${REGISTRY:?Set the registry hostname}/minibank-notification:${IMAGE_TAG:?Set the release tag}
+
+x-database: &database
+  DATABASE_URL: ${DATABASE_URL:?Set the Notification database URL}
+
+x-runtime: &runtime
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  notification-init:
+    <<: [*image, *runtime]
+    restart: "no"
+    environment: *database
+    command: ["npm", "run", "migrate:prod"]
+    healthcheck:
+      disable: true
+
+  notification:
+    <<: [*image, *runtime]
+    restart: unless-stopped
+    environment:
+      <<: *database
+      NODE_ENV: production
+      APP_VERSION: ${IMAGE_TAG}
+      PORT: "3004"
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the browser origin}
+      JWT_JWKS_URL: http://${USER_PRIVATE_IP:?Set the private IP of EC2-1}:3001/api/v1/auth/jwks
+      AMQP_URL: ${RABBITMQ_URL:?Set the RabbitMQ URL}
+    ports:
+      - "${PRIVATE_IP:?Set the private IP of EC2-4}:3004:3004"
+    depends_on:
+      notification-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3004/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
