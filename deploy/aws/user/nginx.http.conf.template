@@ -1,0 +1,33 @@
+user nginx;
+worker_processes auto;
+pid /tmp/minibank-aws-nginx.pid;
+error_log /dev/stderr warn;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type text/plain;
+    access_log /dev/stdout;
+
+    server {
+        listen 8080;
+        server_name ${DOMAIN_NAME};
+
+        location = /health/live {
+            access_log off;
+            return 200 "gateway ready\n";
+        }
+
+        location ^~ /.well-known/acme-challenge/ {
+            root /var/www/certbot;
+            try_files $uri =404;
+        }
+
+        location / {
+            return 503 "HTTPS setup is pending. Use /health/live to check connectivity.\n";
+        }
+    }
+}

@@ -1,0 +1,48 @@
+name: minibank-aws-transaction
+
+x-image: &image
+  image: ${REGISTRY:?Set the registry hostname}/minibank-transaction:${IMAGE_TAG:?Set the release tag}
+
+x-database: &database
+  DATABASE_URL: ${DATABASE_URL:?Set the Transaction database URL}
+
+x-runtime: &runtime
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  transaction-init:
+    <<: [*image, *runtime]
+    restart: "no"
+    environment: *database
+    command: ["npm", "run", "migrate:prod"]
+    healthcheck:
+      disable: true
+
+  transaction:
+    <<: [*image, *runtime]
+    restart: unless-stopped
+    environment:
+      <<: *database
+      NODE_ENV: production
+      APP_VERSION: ${IMAGE_TAG}
+      PORT: "3003"
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the browser origin}
+      JWT_JWKS_URL: http://${USER_PRIVATE_IP:?Set the private IP of EC2-1}:3001/api/v1/auth/jwks
+      ACCOUNT_BASE_URL: http://${ACCOUNT_PRIVATE_IP:?Set the private IP of EC2-2}:3002
+      ACCOUNT_SERVICE_KEY: ${ACCOUNT_SERVICE_KEY:?Set the shared Account machine key}
+      AMQP_URL: ${RABBITMQ_URL:?Set the RabbitMQ URL}
+    ports:
+      - "${PRIVATE_IP:?Set the private IP of EC2-3}:3003:3003"
+    depends_on:
+      transaction-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3003/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s

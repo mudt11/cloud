@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.dump
+secrets/
+certs/
+backups/
+checks/
