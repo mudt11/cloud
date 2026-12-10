@@ -8,6 +8,11 @@ import { ExceptionEnvelopeFilter } from './exception.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bodyParser: false });
+  const trustedProxyCidrs = (process.env.TRUSTED_PROXY_CIDRS || '')
+    .split(',').map((value) => value.trim()).filter(Boolean);
+  if (trustedProxyCidrs.length) {
+    app.getHttpAdapter().getInstance().set('trust proxy', trustedProxyCidrs);
+  }
   app.use((req: Request, res: Response, next: NextFunction) => new RequestIdMiddleware().use(req, res, next));
   const standardJson = json({ limit: defaultUserBodyLimit });
   const personalizationJson = json({ limit: personalizationBodyLimit });
