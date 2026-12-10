@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const baseURL = process.env.WEB_BASE_URL || 'http://127.0.0.1:4177';
-assert.ok(['127.0.0.1', 'localhost'].includes(new URL(baseURL).hostname), 'Use a local test server');
+assert.ok(['127.0.0.1', 'localhost'].includes(new URL(baseURL).hostname)
+  || process.env.ALLOW_REMOTE_FIXTURE_TEST === '1', 'Remote asset checks require explicit opt-in; APIs remain mocked');
 const cache = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', '.cache');
 mkdirSync(cache, { recursive: true });
 const runDirectory = mkdtempSync(join(cache, 'transfer-session-'));
@@ -63,6 +64,7 @@ async function openTransfer({ pinFails = false } = {}) {
       error: { code: 'SERVICE_UNAVAILABLE', message: 'Fixture service temporarily unavailable' },
       requestId: 'fixture-request',
     } });
+    if (path === '/api/v1/auth/login') return success(sessionData(0));
     if (path === '/api/v1/auth/refresh') return success(sessionData(++fixture.refreshes));
     if (path === '/api/v1/auth/logout') return success({ loggedOut: true });
     if (request.method() !== 'GET') {
@@ -89,10 +91,9 @@ async function openTransfer({ pinFails = false } = {}) {
     return success({ items: [] });
   });
   await page.goto(`${baseURL}/dang-nhap`);
-  await page.evaluate(async data => {
-    const { startSession } = await import('/src/shared/session/session-manager.ts');
-    startSession(data);
-  }, sessionData(0));
+  await page.locator('input[name="email"]').fill(user.email);
+  await page.locator('input[name="password"]').fill('FixturePassword123!');
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   try {
     await page.getByRole('link', { name: 'Chuyển tiền', exact: true }).first().click({ timeout: 8000 });
   } catch (error) {
@@ -121,10 +122,7 @@ async function refresh(page, fixture, whilePending) {
   fixture.pinGate = new Promise(resolve => { release = resolve; });
   try {
     await page.clock.fastForward(1000);
-    await page.evaluate(async () => {
-      const { recordSessionActivity } = await import('/src/shared/session/session-manager.ts');
-      recordSessionActivity();
-    });
+    await page.keyboard.press('Shift');
     await page.clock.fastForward(31000);
     await waitUntil(() => fixture.refreshes > before && fixture.pinPending > 0, 'Refresh must trigger a PIN status request');
     await whilePending?.();
