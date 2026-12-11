@@ -1,0 +1,93 @@
+name: MiniBank Publish
+run-name: Publish / ${{ github.event.workflow_run.head_sha }}
+
+on:
+  workflow_run:
+    workflows: [MiniBank CI]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    name: Publish / ${{ matrix.service }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: web
+            context: web
+          - service: user
+            context: services/user
+          - service: account
+            context: services/account
+          - service: transaction
+            context: services/transaction
+          - service: notification
+            context: services/notification
+    env:
+      AWS_REGION: ap-southeast-2
+      REGISTRY: 456068638826.dkr.ecr.ap-southeast-2.amazonaws.com
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: arn:aws:iam::456068638826:role/minibank-github-ecr-publish
+          aws-region: ap-southeast-2
+          allowed-account-ids: '456068638826'
+      - name: Login and check immutable release tag
+        id: release
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+          python3 - <<'PY'
+          import json, os, subprocess
+          result = subprocess.run(['aws', 'ecr', 'describe-images', '--repository-name', 'minibank-' + os.environ['SERVICE'], '--image-ids', 'imageTag=' + os.environ['RELEASE_SHA'], '--output', 'json'], capture_output=True, text=True)
+          if result.returncode and 'ImageNotFoundException' not in result.stderr:
+              raise SystemExit(result.stderr)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('exists=' + ('true' if result.returncode == 0 else 'false') + '\n')
+          PY
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.release.outputs.exists != 'true'
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.release.outputs.exists != 'true'
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.REGISTRY }}/minibank-${{ matrix.service }}:${{ env.RELEASE_SHA }}
+          build-args: APP_VERSION=${{ env.RELEASE_SHA }}
+          labels: org.opencontainers.image.revision=${{ env.RELEASE_SHA }}
+          provenance: false
+          cache-from: type=gha,scope=minibank-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=minibank-${{ matrix.service }}
+      - name: Record release digest
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          DIGEST=$(aws ecr describe-images --repository-name "minibank-$SERVICE" --image-ids "imageTag=$RELEASE_SHA" --query 'imageDetails[0].imageDigest' --output text)
+          {
+            echo "### $SERVICE"
+            echo "\`$REGISTRY/minibank-$SERVICE:$RELEASE_SHA\`"
+            echo "\`$DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"
