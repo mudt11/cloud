@@ -50,6 +50,20 @@ def normalized_config(config, service):
     return result
 
 
+def source_revision(image, reference, service):
+    labels = image["Config"].get("Labels") or {}
+    image_env = dict(item.split("=", 1) for item in image["Config"].get("Env", []) if "=" in item)
+    revision = labels.get("org.opencontainers.image.revision") or image_env.get("APP_VERSION", "")
+    if re.fullmatch(r"[0-9a-f]{7,40}", revision):
+        return revision
+    # The initial manually published images used immutable short-SHA ECR tags,
+    # while their Dockerfile APP_VERSION was still the default "dev".
+    prefix = f"{REGISTRY}/minibank-{service}:"
+    if reference.startswith(prefix) and re.fullmatch(r"[0-9a-f]{7,40}", reference[len(prefix):]):
+        return reference[len(prefix):]
+    raise RuntimeError("Running image has no verifiable source revision")
+
+
 class Host:
     def __init__(self, service, run_id):
         if service not in SERVICES or not re.fullmatch(r"[A-Za-z0-9_-]{1,90}", run_id):
@@ -86,10 +100,7 @@ class Host:
         config = self.config()
         if config["services"][self.service]["image"] != container["Config"]["Image"]:
             raise RuntimeError("Running image differs from .env/Compose; resolve drift first")
-        image_env = dict(item.split("=", 1) for item in image["Config"].get("Env", []) if "=" in item)
-        revision = (image["Config"].get("Labels") or {}).get("org.opencontainers.image.revision") or image_env.get("APP_VERSION", "")
-        if not re.fullmatch(r"[0-9a-f]{7,40}", revision):
-            raise RuntimeError("Running image has no verifiable source revision")
+        revision = source_revision(image, container["Config"]["Image"], self.service)
         return {"service": self.service, "image": container["Config"]["Image"],
                 "revision": revision, "config_revision": self.run(["git", "-c", "safe.directory=" + str(PROJECT), "rev-parse", "HEAD"]),
                 "healthy": container["State"].get("Health", {}).get("Status") == "healthy",

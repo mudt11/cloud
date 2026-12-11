@@ -35,6 +35,13 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             remote.update_tag(b"", "IMAGE_TAG", "latest; echo unsafe")
 
+    def test_initial_release_is_resolved_from_immutable_ecr_sha_tag(self):
+        image = {"Config": {"Env": ["APP_VERSION=dev"], "Labels": None}}
+        reference = remote.REGISTRY + "/minibank-user:e90abda"
+        self.assertEqual(remote.source_revision(image, reference, "user"), "e90abda")
+        with self.assertRaises(RuntimeError):
+            remote.source_revision(image, "untrusted.example/minibank-user:e90abda", "user")
+
     def test_config_guard_keeps_origin_and_other_services_in_comparison(self):
         before = {"services": {"user": {"image": "old", "environment": {"APP_VERSION": "old", "PUBLIC_ORIGIN": "https://original"}}, "web": {"image": "web-old"}}}
         after = {"services": {"user": {"image": "new", "environment": {"APP_VERSION": "new", "PUBLIC_ORIGIN": "https://original"}}, "web": {"image": "web-old"}}}

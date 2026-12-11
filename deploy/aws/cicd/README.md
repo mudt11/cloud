@@ -6,7 +6,7 @@
 2. `MiniBank Publish` chỉ chạy sau CI thành công của push vào `main`. Năm image được đẩy lên ECR với tag là **đủ 40 ký tự commit SHA**, label revision và `APP_VERSION`. Tag ECR immutable; chạy lại sẽ giữ image đã tồn tại.
 3. Trong GitHub **Actions → MiniBank Deploy → Run workflow**, chọn branch `main`, nhập SHA đã CI/Publish thành công, chọn `web`, một backend hoặc `all`. Workflow xác minh nguồn, digest và trạng thái SSM trước khi thay đổi máy.
 
-CI dùng Node 24 cho Jest/Nest ESM. Dockerfile runtime ứng dụng giữ Node 22. GitHub Actions được pin bằng commit SHA; Playwright chỉ cài trong thư mục tạm của runner. Repo không cần thêm dependency hoặc secret AWS lâu dài.
+CI dùng Node 24 và VM modules cho Jest/Nest ESM; npm 10.9.4 ở job backend tương thích lockfile và bộ npm của image Node 22. Dockerfile runtime ứng dụng giữ Node 22. GitHub Actions được pin bằng commit SHA; Playwright chỉ cài trong thư mục tạm của runner. Repo không cần thêm dependency hoặc secret AWS lâu dài.
 
 ## AWS ban đầu
 
