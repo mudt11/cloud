@@ -49,6 +49,20 @@ class ReleaseTests(unittest.TestCase):
         after["services"]["web"]["image"] = "changed"
         self.assertNotEqual(remote.normalized_config(before, "user"), remote.normalized_config(after, "user"))
 
+    def test_compose_image_anchors_are_normalized_without_hiding_database_changes(self):
+        import copy
+        for anchor in ("x-image", "x-user-image"):
+            with self.subTest(anchor=anchor):
+                before = {anchor: {"image": "old"}, "x-database": {"DATABASE_URL": "original"},
+                          "services": {"user": {"image": "old"}, "user-init": {"image": "old"}}}
+                after = copy.deepcopy(before)
+                after[anchor]["image"] = "new"
+                after["services"]["user"]["image"] = "new"
+                after["services"]["user-init"]["image"] = "new"
+                self.assertEqual(remote.normalized_config(before, "user"), remote.normalized_config(after, "user"))
+                after["x-database"]["DATABASE_URL"] = "changed"
+                self.assertNotEqual(remote.normalized_config(before, "user"), remote.normalized_config(after, "user"))
+
     def test_failed_later_service_rolls_back_completed_services_in_reverse(self):
         events = []
         def apply(service):
