@@ -6,6 +6,7 @@ import { getTransferPinStatus } from '../auth/auth-api';
 import { useRetryAfter } from '../../shared/api/useRetryAfter';
 import { useSession } from '../../shared/session/SessionProvider';
 import { PageState } from '../../shared/ui/PageState';
+import { RequestNotice } from '../../shared/ui/RequestNotice';
 import { getMyAccount } from '../accounts/account-api';
 import { readSavedRecipients, saveRecipient } from './saved-recipients';
 import { TransferForm } from './TransferForm';
@@ -18,7 +19,7 @@ import type { TransferIntent, TransferReview } from './transfer-intent';
 type SourceState =
   | { kind: 'loading' }
   | { kind: 'missing' }
-  | { kind: 'ready'; account: Account }
+  | { kind: 'ready'; account: Account; refreshError?: string }
   | { kind: 'error'; message: string };
 
 const actionableSubmissionErrors = new Set([
@@ -58,7 +59,7 @@ export function TransferPage() {
   useEffect(() => {
     if (!accessToken) return;
     let active = true;
-    setPinStatus(undefined);
+    // Keep the form mounted while a refreshed token revalidates the PIN status.
     setPinStatusError('');
     void getTransferPinStatus(accessToken).then(
       (status) => { if (active) setPinStatus(status); },
@@ -80,10 +81,10 @@ export function TransferPage() {
           return;
         }
         if (error instanceof ApiError) rememberSourceRetry(error);
-        setSource({
-          kind: 'error',
-          message: error instanceof ApiError ? error.message : 'Vui lòng kiểm tra kết nối rồi thử lại.',
-        });
+        const message = error instanceof ApiError ? error.message : 'Vui lòng kiểm tra kết nối rồi thử lại.';
+        setSource((current) => current.kind === 'ready'
+          ? { ...current, refreshError: message }
+          : { kind: 'error', message });
       },
     );
 
@@ -255,7 +256,7 @@ export function TransferPage() {
           description="Mở tài khoản ở Tổng quan để sử dụng chức năng chuyển tiền."
           action={<Link className="primary-link" to="/tong-quan">Về Tổng quan</Link>}
         />
-      ) : !intent && pinStatusError ? (
+      ) : !intent && pinStatusError && !pinStatus ? (
         <PageState variant="error" title="Chưa kiểm tra được PIN" description={pinStatusError}
           action={<button type="button" className="secondary-button" onClick={reloadSource}>Thử lại</button>} />
       ) : !intent && !pinStatus ? (
@@ -270,6 +271,9 @@ export function TransferPage() {
             <li aria-current={reviewing ? undefined : 'step'}><span>1</span> Nhập thông tin</li>
             <li aria-current={reviewing ? 'step' : undefined}><span>2</span> Xác nhận</li>
           </ol>
+          {(pinStatusError || source.refreshError) && (
+            <RequestNotice tone="error">{pinStatusError || source.refreshError}</RequestNotice>
+          )}
           {reviewing && review ? (
             <TransferReviewPanel
               data={review}
