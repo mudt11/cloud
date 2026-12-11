@@ -33,6 +33,8 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: services/${{ matrix.service }}/package-lock.json
+      - name: Use the npm major used by the Node 22 application images
+        run: npm install --global npm@10.9.4 --no-audit --no-fund
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm test -- --runInBand --no-cache
