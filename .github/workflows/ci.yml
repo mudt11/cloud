@@ -38,6 +38,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm test -- --runInBand --no-cache
+        env:
+          NODE_OPTIONS: --experimental-vm-modules
 
   web:
     name: Web / build and session regression
