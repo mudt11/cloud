@@ -7,7 +7,7 @@ const to='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const transfer='33333333-3333-4333-8333-333333333333';
 const command={transferId:transfer,requesterUserId:user,fromAccountId:from,toAccountId:to,amount:'100',currency:'VND',description:'demo'};
 const account=(id:string,owner:string,balance:string)=>({id,user_id:owner,account_number:id===from?'1000000001':'1000000002',account_name:'Member',currency:'VND',status:'ACTIVE',balance});
-function harness(rows:(sql:string)=>any[][]){const calls:string[]=[];const runner:any={connect:jest.fn(),startTransaction:jest.fn(),commitTransaction:jest.fn(),rollbackTransaction:jest.fn(),release:jest.fn(),query:jest.fn(async(sql:string)=>{calls.push(sql);return rows(sql)})};const db:any={query:jest.fn(),createQueryRunner:jest.fn(()=>runner)};return {service:new AccountService(db),runner,calls}}
+function harness(rows:(sql:string)=>any[]){const calls:string[]=[];const runner:any={connect:jest.fn(),startTransaction:jest.fn(),commitTransaction:jest.fn(),rollbackTransaction:jest.fn(),release:jest.fn(),query:jest.fn(async(sql:string)=>{calls.push(sql);return rows(sql)})};const db:any={query:jest.fn(),createQueryRunner:jest.fn(()=>runner)};return {service:new AccountService(db),runner,calls}}
 
 describe('AccountService posting invariants',()=>{
   it('applies one transfer with two balanced ledger rows and a TransferPosted outbox event',async()=>{

@@ -1,0 +1,52 @@
+name: MiniBank Deploy
+run-name: Deploy ${{ inputs.target }} / ${{ inputs.release_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Full 40-character main commit SHA with successful CI and Publish
+        required: true
+        type: string
+      target:
+        description: Application to update
+        required: true
+        default: web
+        type: choice
+        options: [web, user, account, transaction, notification, all]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minibank-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AWS_REGION: ap-southeast-2
+      AWS_DEFAULT_REGION: ap-southeast-2
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SHA: ${{ inputs.release_sha }}
+      DEPLOY_TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Verify tested main release
+        run: python3 -B deploy/aws/cicd/deploy.py verify --release "$RELEASE_SHA" --target "$DEPLOY_TARGET"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: arn:aws:iam::456068638826:role/minibank-github-ec2-deploy
+          aws-region: ap-southeast-2
+          allowed-account-ids: '456068638826'
+      - name: Deploy applications through SSM
+        run: python3 -B deploy/aws/cicd/deploy.py deploy --release "$RELEASE_SHA" --target "$DEPLOY_TARGET"
