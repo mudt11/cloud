@@ -60,7 +60,7 @@ services:
 
   web:
     <<: *runtime
-    image: ${REGISTRY:?Set the registry hostname}/minibank-web:${IMAGE_TAG:?Set the release tag}
+    image: ${REGISTRY:?Set the registry hostname}/minibank-web:${WEB_IMAGE_TAG:-${IMAGE_TAG}}
     restart: unless-stopped
     # Nginx master reads Certbot's root-owned private key; workers run as nginx in both templates.
     user: "0:0"
