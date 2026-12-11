@@ -43,6 +43,11 @@ def update_tag(data, key, value):
 
 def normalized_config(config, service):
     result = copy.deepcopy(config)
+    # Compose preserves the top-level YAML image anchors in canonical JSON.
+    # Their expanded service images are checked below; ignore only the same
+    # image field in these two known anchors, retaining all other extensions.
+    for name in ("x-image", "x-user-image"):
+        result.get(name, {}).pop("image", None)
     for name in (service, service + "-init"):
         if name in result["services"]:
             result["services"][name].pop("image", None)
@@ -164,10 +169,12 @@ class Host:
         return self.activate(old_environment, new_environment, old_config, expected_image, digest)
 
     def activate(self, old_environment, new_environment, old_config, expected_image, digest):
+        stage = "configuration validation"
         try:
             self.replace_environment(new_environment)
             if normalized_config(old_config, self.service) != normalized_config(self.config(), self.service):
                 raise RuntimeError("Deployment would change configuration beyond image/version")
+            stage = "container health check"
             self.up()
             current = self.inspect()
             if current["image"] != expected_image or not current["healthy"]:
@@ -176,7 +183,7 @@ class Host:
         except Exception:
             self.replace_environment(old_environment)
             self.up()
-            raise RuntimeError("Deployment failed; previous .env and healthy image restored") from None
+            raise RuntimeError(f"Deployment failed at {stage}; previous .env and healthy image restored") from None
 
     def rollback(self):
         old_environment = (self.state / "env.before").read_bytes()
