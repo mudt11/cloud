@@ -62,7 +62,8 @@ def verify_release(release, target):
 
 
 def aws(*arguments):
-    return json.loads(command(["aws", *arguments, "--region", REGION, "--output", "json", "--no-cli-pager"]))
+    return json.loads(command(["aws", *arguments, "--region", REGION, "--output", "json", "--no-cli-pager",
+                               "--cli-connect-timeout", "10", "--cli-read-timeout", "30"]))
 
 
 def remote(service, action, run_id, release=None, digest=None):
@@ -72,10 +73,10 @@ def remote(service, action, run_id, release=None, digest=None):
     shell = "python3 -c \"import base64;exec(compile(base64.b64decode('" + source + "'),'<minibank-cd>','exec'))\" '" + encoded_payload + "'"
     response = aws("ssm", "send-command", "--instance-ids", TARGETS[service], "--document-name", "AWS-RunShellScript",
                    "--comment", "MiniBank " + action + " " + service,
-                   "--parameters", json.dumps({"commands": [shell], "executionTimeout": ["600"]}), "--timeout-seconds", "60")
+                   "--parameters", json.dumps({"commands": [shell], "executionTimeout": ["900"]}), "--timeout-seconds", "60")
     command_id = response["Command"]["CommandId"]
     print(f"SSM {action} {service}: {command_id}", flush=True)
-    deadline = time.monotonic() + 900
+    deadline = time.monotonic() + 1020
     while time.monotonic() < deadline:
         try:
             result = aws("ssm", "get-command-invocation", "--command-id", command_id, "--instance-id", TARGETS[service])

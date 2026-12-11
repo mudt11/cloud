@@ -80,7 +80,7 @@ class Host:
         self.compose = ["docker", "--config", str(self.auth), "compose"]
         self.state = self.directory / "checks/cicd" / (run_id + "-" + service)
 
-    def run(self, command, input_data=None, timeout=240):
+    def run(self, command, input_data=None, timeout=60):
         result = subprocess.run(command, input=input_data, capture_output=True,
                                 cwd=getattr(self, "directory", PROJECT), timeout=timeout)
         if result.returncode:
@@ -145,10 +145,10 @@ class Host:
         aws = self.directory / "checks/awscli-tools/bin/aws"
         aws_env = {**os.environ, "AWS_CONFIG_FILE": "/dev/null", "AWS_SHARED_CREDENTIALS_FILE": "/dev/null"}
         aws_env.pop("AWS_PROFILE", None)
-        identity = subprocess.run([str(aws), "sts", "get-caller-identity", "--region", REGION], capture_output=True, env=aws_env, check=True)
+        identity = subprocess.run([str(aws), "sts", "get-caller-identity", "--region", REGION], capture_output=True, env=aws_env, check=True, timeout=45)
         if json.loads(identity.stdout)["Account"] != ACCOUNT:
             raise RuntimeError("Unexpected AWS account on EC2")
-        token = subprocess.run([str(aws), "ecr", "get-login-password", "--region", REGION], capture_output=True, env=aws_env, check=True).stdout
+        token = subprocess.run([str(aws), "ecr", "get-login-password", "--region", REGION], capture_output=True, env=aws_env, check=True, timeout=45).stdout
         self.auth.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.run(["docker", "--config", str(self.auth), "login", "--username", "AWS", "--password-stdin", REGISTRY], token)
         os.chmod(self.auth / "config.json", 0o600)
