@@ -34,7 +34,7 @@ const pinReady = { configured: true, locked: false, remainingAttempts: 5 };
 
 function sessionData(sequence) {
   return {
-    accessToken: `fixture-access-${sequence}`, refreshToken: `fixture-refresh-${sequence}`,
+    accessToken: `fixture-access-${sequence}`,
     sessionId: '33333333-3333-4333-8333-333333333333', expiresIn: 900,
     idleTimeoutSeconds: 3600, idleExpiresAt: new Date(Date.now() + 3600000).toISOString(),
     absoluteExpiresAt: new Date(Date.now() + 86400000).toISOString(), tokenType: 'Bearer', user,
@@ -53,20 +53,33 @@ async function openTransfer({ pinFails = false } = {}) {
   const page = await context.newPage();
   await page.clock.install();
   const fixture = {
-    refreshes: 0, pinRequests: 0, pinPending: 0, writes: 0,
-    pinFails, accountFails: false, pinStatus: pinReady, pinGate: undefined,
+    refreshes: 0, restores: 0, logouts: 0, signedIn: false, pinRequests: 0, pinPending: 0, writes: 0,
+    pinFails, accountFails: false, restoreFails: false, pinStatus: pinReady, pinGate: undefined,
   };
   await page.route(`${baseURL}/api/**`, async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/v1/auth/browser/')) {
+      assert.equal(request.headers()['x-minibank-session'], 'browser');
+      assert.equal(Object.hasOwn(request.postDataJSON(), 'refreshToken'), false);
+    }
     const success = data => route.fulfill({ json: { data, requestId: 'fixture-request' } });
     const unavailable = () => route.fulfill({ status: 503, json: {
       error: { code: 'SERVICE_UNAVAILABLE', message: 'Fixture service temporarily unavailable' },
       requestId: 'fixture-request',
     } });
-    if (path === '/api/v1/auth/login') return success(sessionData(0));
-    if (path === '/api/v1/auth/refresh') return success(sessionData(++fixture.refreshes));
-    if (path === '/api/v1/auth/logout') return success({ loggedOut: true });
+    if (path === '/api/v1/auth/browser/login') { fixture.signedIn = true; return success(sessionData(0)); }
+    if (path === '/api/v1/auth/browser/restore') {
+      fixture.restores++;
+      if (fixture.restoreFails) return unavailable();
+      return fixture.signedIn ? success(sessionData(fixture.refreshes)) : route.fulfill({ status: 401,
+        json: { error: { code: 'UNAUTHENTICATED', message: 'No active fixture session' } } });
+    }
+    if (path === '/api/v1/auth/browser/refresh') return success(sessionData(++fixture.refreshes));
+    if (path === '/api/v1/auth/browser/logout') {
+      assert.equal(request.postDataJSON().sessionId, sessionData(0).sessionId);
+      fixture.logouts++; fixture.signedIn = false; return success({ loggedOut: true });
+    }
     if (request.method() !== 'GET') {
       fixture.writes++;
       return route.fulfill({ status: 500, json: { error: { code: 'UNEXPECTED_WRITE', message: 'No transfers may be submitted' } } });
@@ -176,6 +189,90 @@ try {
   assert.equal(await initialFailure.page.getByLabel('Số tài khoản nhận', { exact: true }).count(), 0);
   assert.equal(initialFailure.fixture.writes, 0);
   console.log('PASS: initial PIN failure keeps the transfer form blocked');
+
+  await page.close();
+  await initialFailure.page.close();
+  const reload = await openTransfer();
+  await reload.page.reload();
+  await reload.page.getByLabel('Số tài khoản nhận', { exact: true }).waitFor();
+  assert.ok(reload.page.url().endsWith('/chuyen-tien'));
+  assert.ok(reload.fixture.restores >= 2);
+  assert.equal(reload.fixture.logouts, 0, 'Reload must not revoke the session');
+  const storage = await reload.page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
+  assert.equal(storage.includes('fixture-access-'), false, 'Access credentials stay out of browser storage');
+  reload.fixture.restoreFails = true;
+  await reload.page.reload();
+  await reload.page.getByRole('button', { name: 'Thử lại', exact: true }).waitFor();
+  assert.ok(reload.page.url().endsWith('/chuyen-tien'), 'Temporary bootstrap failure must not redirect to login');
+  reload.fixture.restoreFails = false;
+  await reload.page.getByRole('button', { name: 'Thử lại', exact: true }).click();
+  await reload.page.getByLabel('Số tài khoản nhận', { exact: true }).waitFor();
+  await reload.page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
+  await waitUntil(() => reload.fixture.logouts === 1, 'Logout must revoke the browser session');
+  await reload.page.reload();
+  await reload.page.getByRole('heading', { name: 'Đăng nhập MiniBank', exact: true }).waitFor();
+  await reload.page.close();
+  console.log('PASS: F5 restores the session and route, bootstrap can retry, explicit logout survives reload');
+
+  const forgot = await context.newPage();
+  let identityRequests = 0;
+  let otpVerified = false;
+  let resetWrites = 0;
+  await forgot.route(`${baseURL}/api/**`, async route => {
+    const path = new URL(route.request().url()).pathname;
+    const body = route.request().postDataJSON();
+    const success = data => route.fulfill({ json: { data, requestId: 'forgot-fixture' } });
+    const failure = (status, code, message) => route.fulfill({ status, json: { error: { code, message } } });
+    if (path.endsWith('/browser/restore')) return failure(401, 'UNAUTHENTICATED', 'No session');
+    if (path.endsWith('/password-recovery/requests')) {
+      identityRequests++;
+      assert.equal(body.email, user.email);
+      assert.equal(body.phoneNumber, '0901234567');
+      assert.equal(body.identityNumber, '012345678901');
+      return identityRequests === 1 ? failure(400, 'RECOVERY_DETAILS_INVALID', 'Thông tin chưa khớp.')
+        : success({ id: 'fixture-request', requestToken: 'fixture-request-token', status: 'APPROVED', expiresAt: new Date(Date.now()+1800000).toISOString() });
+    }
+    if (path.endsWith('/password-recovery/send-otp')) {
+      assert.equal(body.channel, 'SMS');
+      return success({ expiresAt: new Date(Date.now()+300000).toISOString() });
+    }
+    if (path.endsWith('/password-recovery/verify-otp')) {
+      if (body.otp !== '123456') return failure(400, 'INVALID_OTP', 'Mã OTP không đúng.');
+      otpVerified = true;
+      return success({ resetToken: 'fixture-reset', expiresAt: new Date(Date.now()+600000).toISOString() });
+    }
+    if (path.endsWith('/password-recovery/reset-password')) {
+      assert.ok(otpVerified);
+      assert.equal(body.newPassword, 'ReplacementPassword123!');
+      assert.equal(body.resetToken, 'fixture-reset');
+      resetWrites++;
+      return success({ updated: true });
+    }
+    return failure(500, 'UNEXPECTED_REQUEST', path);
+  });
+  await forgot.goto(`${baseURL}/dang-nhap`);
+  await forgot.getByRole('link', { name: 'Quên mật khẩu?' }).click();
+  await forgot.getByLabel('Email', { exact: true }).fill(user.email);
+  await forgot.getByLabel('Số điện thoại', { exact: true }).fill('0901234567');
+  await forgot.getByLabel('CCCD', { exact: true }).fill('012345678901');
+  await forgot.getByRole('button', { name: 'Xác minh thông tin', exact: true }).click();
+  await forgot.getByText('Thông tin chưa khớp.', { exact: true }).waitFor();
+  assert.equal(await forgot.getByRole('button', { name: 'Lấy mã OTP', exact: true }).count(), 0);
+  await forgot.getByRole('button', { name: 'Xác minh thông tin', exact: true }).click();
+  await forgot.getByRole('radio', { name: 'SMS', exact: true }).check();
+  await forgot.getByRole('button', { name: 'Lấy mã OTP', exact: true }).click();
+  await forgot.getByLabel('Mã OTP', { exact: true }).fill('000000');
+  await forgot.getByRole('button', { name: 'Xác minh OTP', exact: true }).click();
+  await forgot.getByText('Mã OTP không đúng.', { exact: true }).waitFor();
+  await forgot.getByLabel('Mã OTP', { exact: true }).fill('123456');
+  await forgot.getByRole('button', { name: 'Xác minh OTP', exact: true }).click();
+  await forgot.getByLabel('Mật khẩu mới', { exact: true }).fill('ReplacementPassword123!');
+  await forgot.getByLabel('Nhập lại mật khẩu mới', { exact: true }).fill('ReplacementPassword123!');
+  await forgot.getByRole('button', { name: 'Đặt mật khẩu mới', exact: true }).click();
+  await forgot.getByText('Đã đổi mật khẩu. Hãy đăng nhập bằng mật khẩu mới.', { exact: true }).waitFor();
+  assert.equal(resetWrites, 1);
+  await forgot.close();
+  console.log('PASS: forgot password verifies identity, supports SMS, rejects wrong OTP and resets without ADMIN');
 } finally {
   await context.close();
 }

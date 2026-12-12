@@ -10,7 +10,7 @@ export function LoginPage() {
   const { expired, signIn } = useSession();
   const location = useLocation();
   const navigate = useNavigate();
-  const loginState = location.state as { registeredEmail?: string; passwordRecovered?: boolean; loginLockedEmail?: string } | null;
+  const loginState = location.state as { registeredEmail?: string; passwordRecovered?: boolean; passwordOnly?: boolean; loginLockedEmail?: string } | null;
   const registeredEmail = loginState?.registeredEmail;
   const [showLoginRecovery, setShowLoginRecovery] = useState(Boolean(loginState?.loginLockedEmail));
 
@@ -25,7 +25,7 @@ export function LoginPage() {
       )}
       {expired && <RequestNotice tone="error">Phiên đã hết hạn. Vui lòng đăng nhập lại.</RequestNotice>}
       {loginState?.passwordRecovered && (
-        <RequestNotice tone="success">Đã mở khóa. Hãy đăng nhập bằng mật khẩu mới.</RequestNotice>
+        <RequestNotice tone="success">{loginState.passwordOnly ? 'Đã đổi mật khẩu. Hãy đăng nhập bằng mật khẩu mới.' : 'Đã mở khóa. Hãy đăng nhập bằng mật khẩu mới.'}</RequestNotice>
       )}
       <AuthForm
         mode="login"
@@ -43,6 +43,7 @@ export function LoginPage() {
           }
         }}
       />
+      <p className="identity-footer"><Link to="/quen-mat-khau">Quên mật khẩu?</Link></p>
       {showLoginRecovery && (
         <p className="identity-footer"><Link to="/mo-khoa-dang-nhap">Yêu cầu mở khóa đăng nhập</Link></p>
       )}

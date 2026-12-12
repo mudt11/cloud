@@ -14,7 +14,7 @@ type RecoveryStep =
   | { name: 'otp'; id: string; requestToken: string; expiresAt: string; otpExpiresAt: string }
   | { name: 'password'; id: string; requestToken: string; resetToken: string; expiresAt: string };
 
-export function LoginRecoveryPage() {
+export function LoginRecoveryPage({ purpose = 'unlock' }: { purpose?: 'unlock' | 'password' }) {
   const navigate = useNavigate();
   const [step, setStep] = useState<RecoveryStep>({ name: 'identity' });
   const [pending, setPending] = useState(false);
@@ -48,12 +48,12 @@ export function LoginRecoveryPage() {
             email: String(values.get('email')).trim(),
             phoneNumber: String(values.get('phoneNumber')).trim(),
             identityNumber: String(values.get('identityNumber')).trim(),
-          });
-          setStep({ ...result, name: 'waiting' });
+          }, purpose);
+          setStep({ ...result, name: result.status === 'APPROVED' ? 'channel' : 'waiting' });
           break;
         }
         case 'waiting': {
-          const result = await getRecoveryStatus(step.requestToken);
+          const result = await getRecoveryStatus(step.requestToken, purpose);
           if (result.status === 'APPROVED') setStep({ ...step, name: 'channel' });
           else if (result.status !== 'PENDING') {
             setStep({ ...step, name: 'closed' });
@@ -63,13 +63,13 @@ export function LoginRecoveryPage() {
           break;
         }
         case 'channel': {
-          const result = await sendRecoveryOtp(step.requestToken, channel);
+          const result = await sendRecoveryOtp(step.requestToken, channel, purpose);
           setOtp('');
           setStep({ ...step, name: 'otp', otpExpiresAt: result.expiresAt });
           break;
         }
         case 'otp': {
-          const result = await verifyRecoveryOtp(step.requestToken, String(values.get('otp')));
+          const result = await verifyRecoveryOtp(step.requestToken, String(values.get('otp')), purpose);
           setStep({ ...step, ...result, name: 'password' });
           break;
         }
@@ -80,8 +80,8 @@ export function LoginRecoveryPage() {
             setProblem(invalid ?? 'Hai mật khẩu mới chưa khớp.');
             return;
           }
-          await resetRecoveredPassword(step.requestToken, step.resetToken, password);
-          navigate('/dang-nhap', { replace: true, state: { passwordRecovered: true } });
+          await resetRecoveredPassword(step.requestToken, step.resetToken, password, purpose);
+          navigate('/dang-nhap', { replace: true, state: { passwordRecovered: true, passwordOnly: purpose === 'password' } });
           break;
         }
         case 'closed':
@@ -97,7 +97,7 @@ export function LoginRecoveryPage() {
 
   return (
     <section className="identity-view">
-      <h1>Mở khóa đăng nhập</h1>
+      <h1>{purpose === 'password' ? 'Quên mật khẩu' : 'Mở khóa đăng nhập'}</h1>
       {step.name === 'closed' ? (
         <>
           <RequestNotice tone="error">{problem}</RequestNotice>
@@ -107,7 +107,9 @@ export function LoginRecoveryPage() {
         <form key={step.name === 'otp' ? step.otpExpiresAt : step.name} className="profile-form" onSubmit={submit} aria-busy={pending}>
           {step.name === 'identity' && (
             <>
-              <p className="page-description">Nhập thông tin đã đăng ký để gửi yêu cầu cho quản trị viên.</p>
+              <p className="page-description">{purpose === 'password'
+                ? 'Nhập đúng email, số điện thoại và CCCD đã đăng ký để chọn kênh nhận OTP đổi mật khẩu.'
+                : 'Nhập thông tin đã đăng ký để gửi yêu cầu cho quản trị viên.'}</p>
               <FormField label="Email" name="email" type="email" autoComplete="email" maxLength={254} required />
               <FormField label="Số điện thoại" name="phoneNumber" type="tel" autoComplete="tel" maxLength={32} required />
               <FormField label="CCCD" name="identityNumber" inputMode="numeric" autoComplete="off"
@@ -138,7 +140,7 @@ export function LoginRecoveryPage() {
                 masked={false} value={otp} onChange={setOtp} readOnly={pending} autoFocus />
               <button type="button" className="secondary-button" disabled={pending}
                 onClick={() => void run(async () => {
-                  const result = await sendRecoveryOtp(step.requestToken, channel);
+                  const result = await sendRecoveryOtp(step.requestToken, channel, purpose);
                   setOtp('');
                   setStep({ ...step, otpExpiresAt: result.expiresAt });
                 })}>Lấy mã mới</button>
@@ -156,8 +158,8 @@ export function LoginRecoveryPage() {
           {problem && <RequestNotice tone="error">{problem}</RequestNotice>}
           <button className="primary-link form-submit" type="submit" disabled={pending}>
             {pending ? 'Đang xử lý…' : {
-              identity: 'Gửi yêu cầu mở khóa', waiting: 'Kiểm tra trạng thái', channel: 'Lấy mã OTP',
-              otp: 'Xác minh OTP', password: 'Đặt mật khẩu và mở khóa',
+              identity: purpose === 'password' ? 'Xác minh thông tin' : 'Gửi yêu cầu mở khóa', waiting: 'Kiểm tra trạng thái', channel: 'Lấy mã OTP',
+              otp: 'Xác minh OTP', password: purpose === 'password' ? 'Đặt mật khẩu mới' : 'Đặt mật khẩu và mở khóa',
             }[step.name]}
           </button>
           {step.name !== 'identity' && (
@@ -166,6 +168,7 @@ export function LoginRecoveryPage() {
         </form>
       )}
       <p className="identity-footer"><Link to="/dang-nhap">Về trang đăng nhập</Link></p>
+      {purpose === 'password' && <p className="identity-footer">Nếu đã khóa đăng nhập, hãy <Link to="/mo-khoa-dang-nhap">gửi yêu cầu mở khóa</Link>.</p>}
     </section>
   );
 }

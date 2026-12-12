@@ -51,7 +51,7 @@ export class AuthSessionService {
     });
   }
 
-  async refresh(value: unknown, activityAge: unknown) {
+  async refresh(value: unknown, activityAge: unknown, restoring = false) {
     if (typeof value !== 'string' || !tokenPattern.test(value)) throw invalid();
     if (typeof activityAge !== 'number' || !Number.isSafeInteger(activityAge) || activityAge < 0 || activityAge > 86_400_000) {
       throw new TypeError('activityAgeMs');
@@ -81,8 +81,11 @@ export class AuthSessionService {
       const refreshToken = id + '.' + createHmac('sha256', identityKey())
         .update('auth-session-rotation\0' + value).digest('base64url');
       if (previous && !same(session.refreshDigest, digest(refreshToken))) return null;
-      const lastActivityAt = new Date(Math.max(session.lastActivityAt.getTime(), now - activityAge));
-      const idleExpiresAt = new Date(Math.min(session.absoluteExpiresAt.getTime(), lastActivityAt.getTime() + this.idleSeconds * 1000));
+      // Reload/bootstrap must not manufacture activity or extend the idle deadline.
+      const lastActivityAt = restoring ? session.lastActivityAt
+        : new Date(Math.max(session.lastActivityAt.getTime(), now - activityAge));
+      const idleExpiresAt = restoring ? session.idleExpiresAt
+        : new Date(Math.min(session.absoluteExpiresAt.getTime(), lastActivityAt.getTime() + this.idleSeconds * 1000));
       await sessions.update(id, {
         lastActivityAt, idleExpiresAt,
         ...(current && {

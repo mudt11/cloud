@@ -20,9 +20,13 @@ const maxSends = 3;
 
 export type RecoveryChannel = 'EMAIL' | 'SMS';
 export type RecoveryDecision = 'APPROVED' | 'REJECTED';
+export type RecoveryPurpose = 'unlock' | 'password';
 
 const newSecret = () => randomBytes(32).toString('base64url');
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+// Bind opaque tokens to their endpoint family without adding a schema column.
+const requestDigest = (value: string, purpose: RecoveryPurpose) =>
+  digest(purpose === 'password' ? 'password-recovery\0' + value : value);
 const otpDigest = (requestToken: string, otp: string) => createHmac('sha256', requestToken).update(otp).digest('hex');
 
 function token(value: unknown, field: string): string {
@@ -36,7 +40,7 @@ function sameDigest(left: string | null, right: string): boolean {
 }
 
 function invalidRequest() {
-  return new NotFoundException({ code: 'RECOVERY_REQUEST_INVALID', message: 'Yêu cầu mở khóa không còn hiệu lực. Vui lòng tạo yêu cầu mới.' });
+  return new NotFoundException({ code: 'RECOVERY_REQUEST_INVALID', message: 'Yêu cầu khôi phục không còn hiệu lực. Vui lòng tạo yêu cầu mới.' });
 }
 
 function invalidState(message: string) {
@@ -49,7 +53,7 @@ export class LoginRecoveryService {
 
   constructor(private readonly db: DataSource) {}
 
-  async start(input: { email: unknown; phoneNumber: unknown; identityNumber: unknown }) {
+  async start(input: { email: unknown; phoneNumber: unknown; identityNumber: unknown }, purpose: RecoveryPurpose = 'unlock') {
     const email = normalizedEmail(input.email);
     const phone = normalizedPhone(input.phoneNumber);
     const identity = fingerprintIdentity(readIdentityNumber(input.identityNumber));
@@ -61,7 +65,8 @@ export class LoginRecoveryService {
         .addSelect('user.identityFingerprint')
         .where({ email }).setLock('pessimistic_write').getOne();
 
-      if (!user?.loginLockedAt || user.role !== 'CUSTOMER' || storedPhone(user.profileDetails?.phoneNumber) !== phone
+      if (!user || (purpose === 'unlock' ? !user.loginLockedAt : !!user.loginLockedAt)
+          || user.role !== 'CUSTOMER' || storedPhone(user.profileDetails?.phoneNumber) !== phone
           || !sameDigest(user.identityFingerprint, identity)) {
         throw new BadRequestException({ code: 'RECOVERY_DETAILS_INVALID', message: 'Không thể tạo yêu cầu với thông tin đã nhập. Hãy kiểm tra email, số điện thoại và CCCD đã đăng ký.' });
       }
@@ -74,20 +79,21 @@ export class LoginRecoveryService {
       }
 
       const request = await requests.save(requests.create({
-        userId: user.id, sessionVersion: user.sessionVersion, requestDigest: digest(requestToken),
-        status: 'PENDING', createdAt: now, expiresAt: new Date(now.getTime() + requestDuration),
+        userId: user.id, sessionVersion: user.sessionVersion, requestDigest: requestDigest(requestToken, purpose),
+        status: purpose === 'password' ? 'APPROVED' : 'PENDING', createdAt: now,
+        expiresAt: new Date(now.getTime() + (purpose === 'password' ? 30 * 60_000 : requestDuration)),
       }));
       return { id: request.id, requestToken, status: request.status, expiresAt: request.expiresAt };
     });
   }
 
-  async status(value: unknown) {
+  async status(value: unknown, purpose: RecoveryPurpose = 'unlock') {
     const requestToken = token(value, 'requestToken');
-    return this.withRequest({ requestDigest: digest(requestToken) }, async (_, request) => ({
+    return this.withRequest({ requestDigest: requestDigest(requestToken, purpose) }, async (_, request) => ({
       status: request.status === 'VERIFIED' && (request.resetExpiresAt?.getTime() ?? 0) <= Date.now()
         ? 'EXPIRED' as const : request.status,
       expiresAt: request.expiresAt,
-    }));
+    }), purpose);
   }
 
   async listPending() {
@@ -148,13 +154,13 @@ export class LoginRecoveryService {
     });
   }
 
-  async sendOtp(value: unknown, channel: RecoveryChannel) {
+  async sendOtp(value: unknown, channel: RecoveryChannel, purpose: RecoveryPurpose = 'unlock') {
     if (!demoRecoveryEnabled()) {
       throw new ServiceUnavailableException({ code: 'RECOVERY_UNAVAILABLE', message: 'Gửi OTP trong terminal chưa được bật cho môi trường này.' });
     }
     const requestToken = token(value, 'requestToken');
     const otp = String(randomInt(1_000_000)).padStart(6, '0');
-    const result = await this.withRequest({ requestDigest: digest(requestToken) }, async (manager, request) => {
+    const result = await this.withRequest({ requestDigest: requestDigest(requestToken, purpose) }, async (manager, request) => {
       if (request.status !== 'APPROVED') throw invalidState('Cần ADMIN duyệt yêu cầu trước khi lấy mã OTP.');
       if (request.otpSends >= maxSends) throw invalidState('Đã hết lượt lấy mã. Nếu không còn mã hợp lệ, hãy tạo yêu cầu mới.');
       const now = Date.now();
@@ -168,17 +174,17 @@ export class LoginRecoveryService {
         otpAttempts: 0, otpSends: request.otpSends + 1,
       });
       return { id: request.id, expiresAt };
-    });
+    }, purpose);
 
-    this.logger.log('OTP demo ' + channel + ' | yêu cầu ' + result.id + ' | mã ' + otp);
+    this.logger.log('OTP demo ' + channel + ' | ' + purpose + ' | yêu cầu ' + result.id + ' | mã ' + otp);
     return { expiresAt: result.expiresAt };
   }
 
-  async verifyOtp(value: unknown, code: unknown) {
+  async verifyOtp(value: unknown, code: unknown, purpose: RecoveryPurpose = 'unlock') {
     const requestToken = token(value, 'requestToken');
     if (typeof code !== 'string' || !/^[0-9]{6}$/.test(code)) throw new TypeError('otp');
     const resetToken = newSecret();
-    const result = await this.withRequest({ requestDigest: digest(requestToken) }, async (manager, request) => {
+    const result = await this.withRequest({ requestDigest: requestDigest(requestToken, purpose) }, async (manager, request) => {
       const now = Date.now();
       if (request.status !== 'APPROVED') throw invalidState('Yêu cầu hiện chưa thể xác minh OTP.');
       if ((request.otpExpiresAt?.getTime() ?? 0) <= now || request.otpAttempts >= maxAttempts || !request.otpDigest) {
@@ -196,19 +202,19 @@ export class LoginRecoveryService {
         status: 'VERIFIED', otpDigest: null, otpExpiresAt: null, resetDigest: digest(resetToken), resetExpiresAt: expiresAt,
       });
       return { resetToken, expiresAt };
-    });
+    }, purpose);
 
     // Commit the failed attempt before returning an error.
     if (!result) throw new BadRequestException({ code: 'INVALID_OTP', message: 'Mã OTP không đúng.' });
     return result;
   }
 
-  async resetPassword(value: unknown, reset: unknown, password: unknown) {
+  async resetPassword(value: unknown, reset: unknown, password: unknown, purpose: RecoveryPurpose = 'unlock') {
     const requestToken = token(value, 'requestToken');
     const resetToken = token(reset, 'resetToken');
     const newPassword = readNewPassword(password);
 
-    return this.withRequest({ requestDigest: digest(requestToken) }, async (manager, request, user) => {
+    return this.withRequest({ requestDigest: requestDigest(requestToken, purpose) }, async (manager, request, user) => {
       if (request.status !== 'VERIFIED' || (request.resetExpiresAt?.getTime() ?? 0) <= Date.now()
           || !sameDigest(request.resetDigest, digest(resetToken))) throw invalidRequest();
 
@@ -225,12 +231,13 @@ export class LoginRecoveryService {
         status: 'COMPLETED', resetDigest: null, resetExpiresAt: null,
       });
       return { updated: true };
-    });
+    }, purpose);
   }
 
   private withRequest<T>(
     where: { id: string } | { requestDigest: string },
     run: (manager: EntityManager, request: LoginRecoveryRequestEntity, user: UserEntity) => Promise<T>,
+    purpose: RecoveryPurpose = 'unlock',
   ): Promise<T> {
     return this.db.transaction(async (manager) => {
       const request = await manager.getRepository(LoginRecoveryRequestEntity).findOne({ where, lock: { mode: 'pessimistic_write' } });
@@ -240,7 +247,8 @@ export class LoginRecoveryService {
         select: { id: true, role: true, loginLockedAt: true, sessionVersion: true },
         where: { id: request.userId }, lock: { mode: 'pessimistic_write' },
       });
-      if (!user?.loginLockedAt || user.role !== 'CUSTOMER' || user.sessionVersion !== request.sessionVersion
+      if (!user || (purpose === 'unlock' ? !user.loginLockedAt : !!user.loginLockedAt)
+          || user.role !== 'CUSTOMER' || user.sessionVersion !== request.sessionVersion
           || request.expiresAt.getTime() <= Date.now()) throw invalidRequest();
       return run(manager, request, user);
     });
