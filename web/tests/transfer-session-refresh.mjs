@@ -252,6 +252,8 @@ try {
   });
   await forgot.goto(`${baseURL}/dang-nhap`);
   await forgot.getByRole('link', { name: 'Quên mật khẩu?' }).click();
+  // Login and recovery share an Email field. Wait for the destination form before filling it.
+  await forgot.getByRole('heading', { name: 'Quên mật khẩu', exact: true }).waitFor();
   await forgot.getByLabel('Email', { exact: true }).fill(user.email);
   await forgot.getByLabel('Số điện thoại', { exact: true }).fill('0901234567');
   await forgot.getByLabel('CCCD', { exact: true }).fill('012345678901');
