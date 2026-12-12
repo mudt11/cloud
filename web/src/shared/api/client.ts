@@ -1,5 +1,6 @@
 import type { ApiErrorDetail, ApiErrorEnvelope, ApiRequest, ApiSuccess } from './contracts';
 import { currentAccessToken, replacementAccessToken, SessionExpiredError, sessionEvents } from '../session/session-manager';
+import { browserSessionFetch } from '../session/browser-session';
 
 export { sessionEvents };
 
@@ -75,7 +76,8 @@ async function sendRequest(
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   };
-  let response = await fetch(path, request);
+  let response = path.startsWith('/api/v1/auth/browser/')
+    ? await browserSessionFetch(path, body) : await fetch(path, request);
   const replacement = usedToken && response.status === 401 ? replacementAccessToken(usedToken) : undefined;
   if (replacement) {
     usedToken = await currentAccessToken(replacement);

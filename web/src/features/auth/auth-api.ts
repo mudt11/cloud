@@ -13,7 +13,7 @@ export function registerUser(input: RegisterInput) {
 }
 
 export function loginUser(input: LoginInput) {
-  return apiRequest<LoginData>('POST', '/api/v1/auth/login', { body: normalizeLogin(input) });
+  return apiRequest<LoginData>('POST', '/api/v1/auth/browser/login', { body: normalizeLogin(input) });
 }
 
 export function getProfile(accessToken: string) {
@@ -42,6 +42,8 @@ export function updateAccountInformation(accessToken: string, changes: AccountIn
 }
 
 const recoveryPath = '/api/v1/auth/recovery';
+type RecoveryPurpose = 'unlock' | 'password';
+const recoveryEndpoint = (purpose: RecoveryPurpose) => purpose === 'password' ? '/api/v1/auth/password-recovery' : recoveryPath;
 const pinPath = '/api/v1/users/me/transfer-pin';
 
 export function getTransferPinStatus(accessToken: string) {
@@ -83,24 +85,24 @@ export function lockLogin(accessToken: string) {
   return apiRequest<{ locked: boolean }>('POST', '/api/v1/users/me/login-lock', { accessToken });
 }
 
-export function startLoginRecovery(input: LoginRecoveryInput) {
-  return apiRequest<LoginRecoveryStarted>('POST', `${recoveryPath}/requests`, { body: input });
+export function startLoginRecovery(input: LoginRecoveryInput, purpose: RecoveryPurpose = 'unlock') {
+  return apiRequest<LoginRecoveryStarted>('POST', `${recoveryEndpoint(purpose)}/requests`, { body: input });
 }
 
-export function getRecoveryStatus(requestToken: string) {
-  return apiRequest<LoginRecoveryState>('POST', `${recoveryPath}/status`, { body: { requestToken } });
+export function getRecoveryStatus(requestToken: string, purpose: RecoveryPurpose = 'unlock') {
+  return apiRequest<LoginRecoveryState>('POST', `${recoveryEndpoint(purpose)}/status`, { body: { requestToken } });
 }
 
-export function sendRecoveryOtp(requestToken: string, channel: RecoveryChannel) {
-  return apiRequest<{ expiresAt: string }>('POST', `${recoveryPath}/send-otp`, { body: { requestToken, channel } });
+export function sendRecoveryOtp(requestToken: string, channel: RecoveryChannel, purpose: RecoveryPurpose = 'unlock') {
+  return apiRequest<{ expiresAt: string }>('POST', `${recoveryEndpoint(purpose)}/send-otp`, { body: { requestToken, channel } });
 }
 
-export function verifyRecoveryOtp(requestToken: string, otp: string) {
-  return apiRequest<{ resetToken: string; expiresAt: string }>('POST', `${recoveryPath}/verify-otp`, { body: { requestToken, otp } });
+export function verifyRecoveryOtp(requestToken: string, otp: string, purpose: RecoveryPurpose = 'unlock') {
+  return apiRequest<{ resetToken: string; expiresAt: string }>('POST', `${recoveryEndpoint(purpose)}/verify-otp`, { body: { requestToken, otp } });
 }
 
-export function resetRecoveredPassword(requestToken: string, resetToken: string, newPassword: string) {
-  return apiRequest<{ updated: boolean }>('POST', `${recoveryPath}/reset-password`, { body: { requestToken, resetToken, newPassword } });
+export function resetRecoveredPassword(requestToken: string, resetToken: string, newPassword: string, purpose: RecoveryPurpose = 'unlock') {
+  return apiRequest<{ updated: boolean }>('POST', `${recoveryEndpoint(purpose)}/reset-password`, { body: { requestToken, resetToken, newPassword } });
 }
 
 export function listLoginRecoveryRequests(accessToken: string) {

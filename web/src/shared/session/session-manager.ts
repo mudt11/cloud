@@ -1,10 +1,11 @@
 import type { LoginData, User } from '../api/contracts';
+import { browserSessionFetch } from './browser-session';
 
 export const sessionEvents = new EventTarget();
 
 export interface Session {
   accessToken: string;
-  refreshToken: string;
+  refreshToken?: string;
   sessionId: string;
   expiresAt: number;
   idleTimeoutSeconds: number;
@@ -14,8 +15,10 @@ export interface Session {
 interface SessionState {
   session: Session | null;
   expired: boolean;
+  restoring: boolean;
+  restoreProblem: string;
 }
-const emptyState: SessionState = { session: null, expired: false };
+const emptyState: SessionState = { session: null, expired: false, restoring: true, restoreProblem: '' };
 let state = emptyState;
 const subscribers = new Set<() => void>();
 const issuedTokens = new Set<string>();
@@ -26,6 +29,9 @@ let lastRefreshAt = 0;
 let renewAt = 0;
 let nextAttemptAt = 0;
 let inFlight: Promise<string> | undefined;
+let restoration: Promise<void> | undefined;
+let activityBroadcastAt = 0;
+let channel: BroadcastChannel | undefined;
 
 export class SessionExpiredError extends Error {
   constructor() {
@@ -34,8 +40,8 @@ export class SessionExpiredError extends Error {
   }
 }
 
-function publish(next: SessionState) {
-  state = next;
+function publish(next: Pick<SessionState, 'session' | 'expired'> & Partial<SessionState>) {
+  state = { restoring: false, restoreProblem: '', ...next };
   for (const subscriber of subscribers) subscriber();
 }
 export const getSessionState = () => state;
@@ -47,7 +53,7 @@ export function subscribeSession(subscriber: () => void) {
 
 function validate(data: LoginData) {
   if (!data || typeof data.accessToken !== 'string' || !data.accessToken
-      || typeof data.refreshToken !== 'string' || !data.refreshToken
+      || (data.refreshToken !== undefined && (typeof data.refreshToken !== 'string' || !data.refreshToken))
       || typeof data.sessionId !== 'string' || !data.sessionId
       || !Number.isFinite(data.expiresIn) || data.expiresIn <= 0
       || !Number.isFinite(data.idleTimeoutSeconds) || data.idleTimeoutSeconds <= 0
@@ -77,11 +83,16 @@ export function startSession(data: LoginData) {
   lastActivityAt = reportedActivityAt = lastRefreshAt = Date.now();
   nextAttemptAt = 0;
   publish({ session: sessionFrom(data), expired: false });
-  if (previous && previous.sessionId !== data.sessionId) void revokeToken(previous.refreshToken);
+  if (previous?.refreshToken && previous.sessionId !== data.sessionId) void revokeToken(previous.refreshToken);
+  channel?.postMessage({ type: 'login', sessionId: data.sessionId });
 }
 
-async function revokeToken(refreshToken: string) {
+async function revokeToken(refreshToken?: string, sessionId?: string) {
   try {
+    if (!refreshToken) {
+      await browserSessionFetch('/api/v1/auth/browser/logout', { sessionId });
+      return;
+    }
     await fetch('/api/v1/auth/logout', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken }), keepalive: true,
@@ -98,7 +109,53 @@ export function endSession(expired = false) {
   issuedTokens.clear();
   inFlight = undefined;
   publish({ session: null, expired });
-  if (current) void revokeToken(current.refreshToken);
+  if (current) {
+    channel?.postMessage({ type: 'logout', sessionId: current.sessionId });
+    void revokeToken(current.refreshToken, current.sessionId);
+  }
+}
+
+export function restoreSession(retry = false): Promise<void> {
+  if (state.session || (!state.restoring && !retry)) return Promise.resolve();
+  if (restoration) return restoration;
+  if (!channel && typeof BroadcastChannel !== 'undefined') {
+    channel = new BroadcastChannel('minibank-session');
+    channel.onmessage = ({ data }) => {
+      if (!state.session || !data || typeof data !== 'object') return;
+      if (data.type === 'activity' && data.sessionId === state.session.sessionId && Number.isFinite(data.at)) {
+        lastActivityAt = Math.max(lastActivityAt, Math.min(Date.now(), data.at));
+      } else if ((data.type === 'logout' && data.sessionId === state.session.sessionId)
+          || (data.type === 'login' && data.sessionId !== state.session.sessionId)) {
+        generation++;
+        issuedTokens.clear();
+        publish({ session: null, expired: false });
+      }
+    };
+  }
+  const originalGeneration = generation;
+  publish({ session: null, expired: false, restoring: true });
+  const request = (async () => {
+    try {
+      const response = await browserSessionFetch('/api/v1/auth/browser/restore', {});
+      if (generation !== originalGeneration) return;
+      if (response.status === 401) {
+        publish({ session: null, expired: false });
+        return;
+      }
+      if (!response.ok) throw new Error('Chưa kiểm tra được phiên đăng nhập. Vui lòng thử lại.');
+      const payload = await response.json() as { data: LoginData };
+      validate(payload.data);
+      if (generation !== originalGeneration) return;
+      startSession(payload.data);
+      lastActivityAt = reportedActivityAt = Date.parse(payload.data.idleExpiresAt) - payload.data.idleTimeoutSeconds * 1000;
+    } catch {
+      if (generation === originalGeneration) publish({ session: null, expired: false, restoring: true,
+        restoreProblem: 'Chưa kết nối được để kiểm tra phiên đăng nhập. Vui lòng thử lại.' });
+    }
+  })();
+  restoration = request;
+  void request.finally(() => { if (restoration === request) restoration = undefined; });
+  return request;
 }
 
 function expiredNow() {
@@ -115,6 +172,10 @@ export function recordSessionActivity() {
     return;
   }
   lastActivityAt = Date.now();
+  if (lastActivityAt - activityBroadcastAt >= 1000) {
+    activityBroadcastAt = lastActivityAt;
+    channel?.postMessage({ type: 'activity', sessionId: state.session!.sessionId, at: lastActivityAt });
+  }
 }
 
 export function expireAccessToken(token: string) {
@@ -137,12 +198,8 @@ async function refreshSession(): Promise<string> {
   const activityAtRequest = lastActivityAt;
   const requestedAt = Date.now();
   const request = (async () => {
-    const response = await fetch('/api/v1/auth/refresh', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        refreshToken: current.refreshToken, activityAgeMs: Math.max(0, requestedAt - activityAtRequest),
-      }),
-      signal: AbortSignal.timeout(8_000), cache: 'no-store', redirect: 'error',
+    const response = await browserSessionFetch('/api/v1/auth/browser/refresh', {
+      activityAgeMs: Math.max(0, requestedAt - activityAtRequest),
     });
     if (response.status === 401) {
       if (generation === originalGeneration) endSession(true);
@@ -152,7 +209,7 @@ async function refreshSession(): Promise<string> {
     const payload = await response.json() as { data: LoginData };
     validate(payload.data);
     if (generation !== originalGeneration || state.session?.sessionId !== current.sessionId) {
-      void revokeToken(payload.data.refreshToken);
+      // Do not let a stale response revoke the cookie belonging to a newer login.
       throw new SessionExpiredError();
     }
     if (payload.data.sessionId !== current.sessionId || payload.data.user.id !== current.user.id) {
@@ -162,7 +219,7 @@ async function refreshSession(): Promise<string> {
     // A late response cannot overwrite a profile update or revive an idle session.
     if (expiredNow()) {
       endSession(true);
-      void revokeToken(payload.data.refreshToken);
+      if (payload.data.refreshToken) void revokeToken(payload.data.refreshToken);
       throw new SessionExpiredError();
     }
     const next = sessionFrom(payload.data);

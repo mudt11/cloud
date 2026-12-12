@@ -33,6 +33,23 @@ PostgreSQL và RabbitMQ lưu dữ liệu trong volume riêng của project Compo
 
 **Git không mang theo dữ liệu local giữa các máy.** `.env`, khóa và thư mục `backups/` được giữ ngoài Git. Máy mới chỉ có ADMIN được bootstrap theo cấu hình; dữ liệu CUSTOMER, tài khoản, giao dịch và thông báo cần tự tạo hoặc phục hồi từ bản sao được chuyển riêng. Nếu máy đã phục hồi dữ liệu và cấu hình ADMIN cũ, dùng thông tin đăng nhập cũ; bootstrap giữ nguyên mật khẩu của ADMIN đã tồn tại.
 
+### Phiên đăng nhập và quên mật khẩu
+
+Web dùng refresh cookie HttpOnly (`SameSite=Strict`, `Secure` khi truy cập HTTPS); access token chỉ ở bộ nhớ. F5/tải lại trang khôi phục phiên trước khi điều hướng, không gọi đăng xuất. Phiên vẫn hết hạn sau thời gian không hoạt động hoặc thời hạn tối đa của User Service; tải lại trang không đặt lại các giới hạn này. Dùng nút **Đăng xuất** khi muốn kết thúc phiên. Các endpoint `auth/login`, `auth/refresh`, `auth/logout` dạng JSON vẫn dành cho client API hiện có; Web dùng nhóm `auth/browser/*` với kiểm tra nguồn yêu cầu và cookie.
+
+Trang đăng nhập có **Quên mật khẩu?**: nhập đúng email, SĐT và đủ 12 số CCCD đã đăng ký, chọn EMAIL hoặc SMS mô phỏng, lấy OTP từ log User, xác minh mã rồi đặt mật khẩu mới. Luồng này dành cho CUSTOMER chưa khóa đăng nhập, không cần ADMIN duyệt. Tài khoản đã khóa đăng nhập vẫn dùng **Yêu cầu mở khóa đăng nhập** và bước ADMIN duyệt. OTP không được gửi qua email/SMS thật trong bản demo.
+
+Yêu cầu quên mật khẩu có hiệu lực 30 phút; OTP 5 phút; quyền đặt lại mật khẩu 10 phút, đều bị giới hạn bởi thời hạn yêu cầu. Mỗi OTP tối đa 5 lần nhập sai, tối đa 3 lần gửi mã và cách nhau ít nhất 30 giây. Đổi mật khẩu tăng phiên bản bảo mật để vô hiệu hóa các phiên và yêu cầu cũ. Hai luồng dùng token được ràng buộc riêng, tái sử dụng schema hiện có, không cần migration.
+
+Để kiểm thử thủ công bản sửa bằng container, từ thư mục gốc repository:
+
+```powershell
+docker compose up -d --build --wait user web
+docker compose logs -f --since=5m --tail=50 user
+```
+
+Mở `http://localhost:8080`, đăng nhập và F5 tại trang tổng quan/chuyển tiền; thử đăng xuất rồi F5. Thử Quên mật khẩu bằng một CUSTOMER demo có đủ thông tin đã đăng ký, kiểm tra thông tin sai, OTP sai, đổi mật khẩu thành công và đăng nhập lại. Luồng khôi phục chỉ cho phép mật khẩu mới khác mật khẩu cũ. Các thao tác này cập nhật dữ liệu local; không dùng URL AWS để kiểm thử bản code chưa triển khai.
+
 ### OTP và cấp tiền demo
 
 User trong bộ Compose local chạy `NODE_ENV=development` và bật hai cờ OTP demo. Khi giao diện yêu cầu lấy OTP khôi phục đăng nhập hoặc Smart PIN, xem mã trong log User:

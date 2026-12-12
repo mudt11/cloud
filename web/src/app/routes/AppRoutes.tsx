@@ -67,6 +67,7 @@ export function AppRoutes() {
           <Route path="dang-nhap" element={<LoginPage />} />
           <Route path="dang-ky" element={<RegisterPage />} />
           <Route path="mo-khoa-dang-nhap" element={<LoginRecoveryPage />} />
+          <Route path="quen-mat-khau" element={<LoginRecoveryPage purpose="password" />} />
         </Route>
         <Route
           path="*"

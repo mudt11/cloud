@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCod
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { SessionGuard, type SessionRequest } from './session.guard';
+import { browserLoginData, browserRefreshToken, clearBrowserSession, requireBrowserRequest } from './browser-session';
 
 @Controller()
 export class AuthController {
@@ -18,6 +19,71 @@ export class AuthController {
   @HttpCode(204)
   @UseGuards(SessionGuard)
   checkSession() {}
+
+  @Post('auth/browser/login')
+  @HttpCode(200)
+  async browserLogin(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    requireBrowserRequest(req);
+    const result = await this.login(body, req);
+    try {
+      await this.auth.logout({ refreshToken: browserRefreshToken(req) });
+    } catch (error) {
+      if (!(error instanceof UnauthorizedException)) throw error;
+    }
+    return { ...result, data: browserLoginData(req, res, result.data) };
+  }
+
+  @Post('auth/browser/restore')
+  @HttpCode(200)
+  async browserRestore(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    requireBrowserRequest(req);
+    this.noQuery(req);
+    this.limit('restore:' + req.ip, 120);
+    this.browserBody(body, []);
+    const data = await this.auth.restoreLogin(browserRefreshToken(req));
+    return { data: browserLoginData(req, res, data), requestId: (req as SessionRequest).requestId };
+  }
+
+  @Post('auth/browser/refresh')
+  @HttpCode(200)
+  async browserRefresh(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    requireBrowserRequest(req);
+    const input = this.browserBody(body, ['activityAgeMs']);
+    const result = await this.refresh({ refreshToken: browserRefreshToken(req), activityAgeMs: input.activityAgeMs }, req);
+    return { ...result, data: browserLoginData(req, res, result.data) };
+  }
+
+  @Post('auth/browser/logout')
+  @HttpCode(200)
+  async browserLogout(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    requireBrowserRequest(req);
+    this.noQuery(req);
+    this.limit('logout:' + req.ip, 120);
+    const input = this.browserBody(body, ['sessionId']);
+    if (typeof input.sessionId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(input.sessionId)) {
+      this.invalid(new TypeError('sessionId'));
+    }
+    try {
+      const refreshToken = browserRefreshToken(req);
+      // A delayed logout from an old tab must not revoke/clear a newer login's cookie.
+      if (!refreshToken.startsWith(input.sessionId + '.')) {
+        return { data: { loggedOut: true }, requestId: (req as SessionRequest).requestId };
+      }
+      await this.auth.logout({ refreshToken });
+    } catch (error) {
+      if (!(error instanceof UnauthorizedException)) throw error;
+    }
+    clearBrowserSession(req, res);
+    return { data: { loggedOut: true }, requestId: (req as SessionRequest).requestId };
+  }
+
+  private browserBody(body: unknown, fields: string[]) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)
+        || Object.keys(body).length !== fields.length || fields.some(field => !Object.hasOwn(body, field))) {
+      this.invalid(new TypeError('body'));
+    }
+    return body as Record<string, unknown>;
+  }
 
   @Post('auth/refresh')
   @HttpCode(200)

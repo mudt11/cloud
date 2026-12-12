@@ -249,7 +249,7 @@ export interface RegisterInput extends LoginInput {
 export interface LoginData {
   accessToken: string;
   sessionId: string;
-  refreshToken: string;
+  refreshToken?: string;
   idleTimeoutSeconds: number;
   idleExpiresAt: string;
   absoluteExpiresAt: string;

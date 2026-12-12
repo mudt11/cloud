@@ -22,6 +22,42 @@ export class LoginRecoveryController {
 
   constructor(private readonly recovery: LoginRecoveryService) {}
 
+  @Post('password-recovery/requests')
+  startPassword(@Body() input: unknown, @Req() req: RecoveryRequest) {
+    return this.run(req, 'password-start', 10, input, ['email', 'phoneNumber', 'identityNumber'], body =>
+      this.recovery.start({ email: body.email, phoneNumber: body.phoneNumber, identityNumber: body.identityNumber }, 'password'));
+  }
+
+  @Post('password-recovery/status')
+  @HttpCode(200)
+  passwordStatus(@Body() input: unknown, @Req() req: RecoveryRequest) {
+    return this.run(req, 'password-status', 60, input, ['requestToken'], ({ requestToken }) =>
+      this.recovery.status(requestToken, 'password'));
+  }
+
+  @Post('password-recovery/send-otp')
+  @HttpCode(200)
+  sendPasswordOtp(@Body() input: unknown, @Req() req: RecoveryRequest) {
+    return this.run(req, 'password-send', 12, input, ['requestToken', 'channel'], ({ requestToken, channel }) => {
+      if (channel !== 'EMAIL' && channel !== 'SMS') throw new TypeError('channel');
+      return this.recovery.sendOtp(requestToken, channel, 'password');
+    });
+  }
+
+  @Post('password-recovery/verify-otp')
+  @HttpCode(200)
+  verifyPasswordOtp(@Body() input: unknown, @Req() req: RecoveryRequest) {
+    return this.run(req, 'password-verify', 30, input, ['requestToken', 'otp'], ({ requestToken, otp }) =>
+      this.recovery.verifyOtp(requestToken, otp, 'password'));
+  }
+
+  @Post('password-recovery/reset-password')
+  @HttpCode(200)
+  resetForgottenPassword(@Body() input: unknown, @Req() req: RecoveryRequest) {
+    return this.run(req, 'password-reset', 12, input, ['requestToken', 'resetToken', 'newPassword'], ({ requestToken, resetToken, newPassword }) =>
+      this.recovery.resetPassword(requestToken, resetToken, newPassword, 'password'));
+  }
+
   @Post('recovery/requests')
   start(@Body() input: unknown, @Req() req: RecoveryRequest) {
     return this.run(req, 'start', 10, input, ['email', 'phoneNumber', 'identityNumber'], (body) =>

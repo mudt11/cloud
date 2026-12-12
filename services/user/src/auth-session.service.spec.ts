@@ -115,4 +115,19 @@ describe('AuthSessionService', () => {
       .rejects.toMatchObject({ status: 401 });
     expect(rows.get(credentials.sessionId)!.revokedAt).toBeNull();
   });
+
+  it('restores a browser session without extending either deadline', async () => {
+    const { service, rows, user } = fixture();
+    const { credentials } = await service.start(user);
+    const row = rows.get(credentials.sessionId)!;
+    row.lastActivityAt = new Date(Date.now() - 120_000);
+    row.idleExpiresAt = new Date(row.lastActivityAt.getTime() + 900_000);
+    const before = [row.lastActivityAt.getTime(), row.idleExpiresAt.getTime(), row.absoluteExpiresAt.getTime()];
+    const restored = await service.refresh(credentials.refreshToken, 0, true);
+    expect(restored.credentials.sessionId).toBe(credentials.sessionId);
+    expect(restored.credentials.refreshToken).not.toBe(credentials.refreshToken);
+    expect([row.lastActivityAt.getTime(), row.idleExpiresAt.getTime(), row.absoluteExpiresAt.getTime()]).toEqual(before);
+    row.idleExpiresAt = new Date(0);
+    await expect(service.refresh(restored.credentials.refreshToken, 0, true)).rejects.toMatchObject({ status: 401 });
+  });
 });

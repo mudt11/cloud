@@ -171,6 +171,11 @@ export class AuthService {
     return this.issueLogin(refreshed.user, refreshed.credentials);
   }
 
+  async restoreLogin(refreshToken: string) {
+    const restored = await this.sessions.refresh(refreshToken, 0, true);
+    return this.issueLogin(restored.user, restored.credentials);
+  }
+
   logout(input: unknown) {
     const { refreshToken } = readBody(input, ['refreshToken']);
     return this.sessions.revoke(refreshToken);
